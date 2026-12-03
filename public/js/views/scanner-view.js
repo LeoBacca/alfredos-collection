@@ -272,19 +272,22 @@ function loadCorsImage(url, timeoutMs = 8000) {
 }
 
 async function computeCardArtworkSignature(card) {
+  const directCropped = getDirectCardImageUrl(card.id, 'cropped');
+  const corsThumbUrl = `https://wsrv.nl/?url=${encodeURIComponent(directCropped)}&w=64&h=64`;
   const primaryUrl = getCardImageUrl(card.id, 'cropped', true);
-  try {
-    const img = await loadCorsImage(primaryUrl);
-    return computeVisualSignature(img);
-  } catch {
+  const candidates = primaryUrl === directCropped
+    ? [corsThumbUrl, directCropped]
+    : [primaryUrl, corsThumbUrl, directCropped];
+
+  for (const url of candidates) {
     try {
-      const fallbackUrl = getDirectCardImageUrl(card.id, 'cropped');
-      const img = await loadCorsImage(fallbackUrl);
+      const img = await loadCorsImage(url);
       return computeVisualSignature(img);
     } catch {
-      return null;
+      // Try next candidate
     }
   }
+  return null;
 }
 
 /**
