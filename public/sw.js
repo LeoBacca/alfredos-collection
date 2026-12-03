@@ -1,49 +1,47 @@
 /**
  * Service Worker for Alfredo's Collection — Yu-Gi-Oh! Vault PWA.
- * - Network-First with Cache fallback for static app shell & /api/ygopro/*
- * - Cache-First for /api/img/* and /icons/*
- * - Network-only (skip cache) for /api/collection, /api/health, and non-GET requests
+ * Works both at root (/) and on GitHub Pages subpaths (/<repo>/).
  */
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const SHELL_CACHE = `ygo-vault-shell-${CACHE_VERSION}`;
 const API_CACHE = `ygo-vault-api-${CACHE_VERSION}`;
 const IMG_CACHE = `ygo-vault-img-${CACHE_VERSION}`;
 const ACTIVE_CACHES = new Set([SHELL_CACHE, API_CACHE, IMG_CACHE]);
 
 const SHELL_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/css/styles.css',
-  '/js/contracts.js',
-  '/js/store.js',
-  '/js/api.js',
-  '/js/app.js',
-  '/js/views/expansions-view.js',
-  '/js/views/collection-view.js',
-  '/js/views/search-view.js',
-  '/js/views/scanner-view.js',
-  '/js/components/card-modal.js',
-  '/icons/icon-180.png',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/favicon.svg',
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './css/styles.css',
+  './js/contracts.js',
+  './js/store.js',
+  './js/api.js',
+  './js/app.js',
+  './js/views/expansions-view.js',
+  './js/views/collection-view.js',
+  './js/views/search-view.js',
+  './js/views/scanner-view.js',
+  './js/components/card-modal.js',
+  './icons/icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/favicon.svg',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE).then(async (cache) => {
-      // Pre-cache best-effort individually so a missing optional asset never aborts SW install
       await Promise.allSettled(
-        SHELL_ASSETS.map(async (url) => {
+        SHELL_ASSETS.map(async (relUrl) => {
           try {
-            const res = await fetch(url, { cache: 'no-cache' });
+            const absUrl = new URL(relUrl, self.registration.scope).href;
+            const res = await fetch(absUrl, { cache: 'no-cache' });
             if (res && res.ok) {
-              await cache.put(url, res);
+              await cache.put(absUrl, res);
             }
           } catch {
-            // Ignore offline or not-yet-present files during install
+            // Ignore offline files during install
           }
         })
       );
@@ -93,7 +91,9 @@ async function networkFirst(request, cacheName, { fallbackToIndex = false } = {}
     if (cached) return cached;
     if (fallbackToIndex) {
       const shell = await caches.open(SHELL_CACHE);
-      const indexResp = (await shell.match('/index.html')) || (await shell.match('/'));
+      const indexUrl = new URL('./index.html', self.registration.scope).href;
+      const rootUrl = new URL('./', self.registration.scope).href;
+      const indexResp = (await shell.match(indexUrl)) || (await shell.match(rootUrl));
       if (indexResp) return indexResp;
     }
     throw err;
@@ -102,39 +102,37 @@ async function networkFirst(request, cacheName, { fallbackToIndex = false } = {}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-
-  // Never intercept non-GET methods (PUT/POST /api/collection, etc.)
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-  // Only handle same-origin requests
-  if (url.origin !== self.location.origin) return;
-
-  // Never cache live collection state or health checks
-  if (url.pathname.startsWith('/api/collection') || url.pathname === '/api/health') {
-    return;
-  }
-
-  // Cache-First for card images proxy & app icons
-  if (url.pathname.startsWith('/api/img/') || url.pathname.startsWith('/icons/')) {
-    event.respondWith(cacheFirst(request, IMG_CACHE));
-    return;
-  }
-
-  // Network-First with cache fallback for YGOPRODeck API proxy
-  if (url.pathname.startsWith('/api/ygopro/')) {
+  // Cache public YGOPRODeck API responses when running on GitHub Pages so offline browsing works!
+  if (url.hostname === 'db.ygoprodeck.com') {
     event.respondWith(networkFirst(request, API_CACHE));
     return;
   }
 
-  // Navigation requests -> Network-First with SPA /index.html fallback
+  if (url.origin !== self.location.origin) return;
+
+  if (url.pathname.includes('/api/collection') || url.pathname.endsWith('/api/health')) {
+    return;
+  }
+
+  if (url.pathname.includes('/api/img/') || url.pathname.includes('/icons/')) {
+    event.respondWith(cacheFirst(request, IMG_CACHE));
+    return;
+  }
+
+  if (url.pathname.includes('/api/ygopro/')) {
+    event.respondWith(networkFirst(request, API_CACHE));
+    return;
+  }
+
   if (request.mode === 'navigate') {
     event.respondWith(networkFirst(request, SHELL_CACHE, { fallbackToIndex: true }));
     return;
   }
 
-  // Static app shell assets (/, /css/*, /js/*, /manifest.webmanifest) -> Network-First
   event.respondWith(networkFirst(request, SHELL_CACHE));
 });

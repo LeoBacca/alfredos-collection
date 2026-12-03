@@ -10,6 +10,8 @@ import {
   getCardPriceEur,
   matchSetCodes,
   getRarityInfo,
+  isStaticHost,
+  markBackendUnavailable,
 } from './contracts.js';
 
 const DB_NAME = 'alfredo_ygo_vault_v1';
@@ -249,6 +251,10 @@ function emitSyncStatus(state, extra = {}) {
 }
 
 async function pushCollectionToServer() {
+  if (isStaticHost()) {
+    emitSyncStatus('synced', { message: 'Salvato su dispositivo' });
+    return;
+  }
   if (syncInFlight) {
     syncQueued = true;
     return;
@@ -263,12 +269,17 @@ async function pushCollectionToServer() {
       entries: Object.fromEntries(entriesMap),
     };
 
-    const res = await fetch('/api/collection', {
+    const res = await fetch('./api/collection', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
 
+    if (res.status === 404 || res.status === 405) {
+      markBackendUnavailable();
+      emitSyncStatus('synced', { message: 'Salvato su dispositivo' });
+      return;
+    }
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -293,16 +304,25 @@ function scheduleServerSync(delayMs = 300) {
 }
 
 async function pullAndMergeFromServer() {
+  if (isStaticHost()) {
+    emitSyncStatus('synced', { message: 'Salvato su dispositivo' });
+    return;
+  }
   emitSyncStatus('syncing');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
 
   try {
-    const res = await fetch('/api/collection', {
+    const res = await fetch('./api/collection', {
       headers: { Accept: 'application/json' },
       cache: 'no-store',
       signal: controller.signal,
     });
+    if (res.status === 404 || res.status === 405) {
+      markBackendUnavailable();
+      emitSyncStatus('synced', { message: 'Salvato su dispositivo' });
+      return;
+    }
     if (!res.ok) {
       emitSyncStatus('offline', { error: `HTTP ${res.status}` });
       return;

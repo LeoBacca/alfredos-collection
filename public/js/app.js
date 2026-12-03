@@ -29,7 +29,7 @@ let viewsMounted = false;
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   const register = () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
       console.warn('[PWA] Service Worker registration skipped:', err?.message || err);
     });
   };

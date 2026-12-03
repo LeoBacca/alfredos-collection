@@ -271,11 +271,29 @@ export function formatEur(amount) {
   }).format(num);
 }
 
+let _forceStaticMode = false;
+
+export function isStaticHost() {
+  if (_forceStaticMode) return true;
+  if (typeof window === 'undefined' || !window.location) return false;
+  const h = window.location.hostname.toLowerCase();
+  return (
+    h.endsWith('.github.io') ||
+    h.endsWith('.pages.dev') ||
+    h.endsWith('.netlify.app') ||
+    h.endsWith('.vercel.app')
+  );
+}
+
+export function markBackendUnavailable() {
+  _forceStaticMode = true;
+}
+
 export function getCardImageUrl(cardId, size = 'small', useProxy = true) {
   const cleanId = String(cardId || '').trim();
   if (!cleanId) return '';
-  if (useProxy) {
-    return `/api/img/${size}/${cleanId}`;
+  if (useProxy && !isStaticHost()) {
+    return `./api/img/${size}/${cleanId}`;
   }
   if (size === 'small') return `https://images.ygoprodeck.com/images/cards_small/${cleanId}.jpg`;
   if (size === 'cropped') return `https://images.ygoprodeck.com/images/cards_cropped/${cleanId}.jpg`;

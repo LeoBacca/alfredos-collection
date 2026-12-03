@@ -9,6 +9,8 @@ import {
   matchSetCodes,
   getRarityInfo,
   getCardPriceEur,
+  isStaticHost,
+  markBackendUnavailable,
 } from './contracts.js';
 import { store } from './store.js';
 
@@ -350,14 +352,16 @@ async function fetchCardsByIds(ids) {
 
   for (let i = 0; i < uniqueIds.length; i += batchSize) {
     const batch = uniqueIds.slice(i, i + batchSize).join(',');
-    try {
-      const res = await fetchJsonWithTimeout(`/api/ygopro/search?ids=${encodeURIComponent(batch)}&limit=${batchSize}`);
-      if (Array.isArray(res?.data)) {
-        allCards.push(...res.data);
-        continue;
+    if (!isStaticHost()) {
+      try {
+        const res = await fetchJsonWithTimeout(`./api/ygopro/search?ids=${encodeURIComponent(batch)}&limit=${batchSize}`);
+        if (Array.isArray(res?.data)) {
+          allCards.push(...res.data);
+          continue;
+        }
+      } catch {
+        // Fallback to direct YGOPRODeck
       }
-    } catch {
-      // Fallback to direct YGOPRODeck
     }
 
     try {
@@ -408,6 +412,13 @@ function buildSyntheticCardsFromStore(entries) {
 }
 
 async function directSearchFallback(filters) {
+  if (filters.q) {
+    const norm = normalizeSetCode(filters.q.trim());
+    if (norm && !norm.isPrefixOnly) {
+      const byCode = await api.lookupByCodeOrPasscode(filters.q.trim());
+      if (byCode.length > 0) return byCode;
+    }
+  }
   const qs = new URLSearchParams();
   if (filters.q) {
     if (/^\d{5,9}$/.test(filters.q.trim())) {
@@ -446,15 +457,17 @@ export const api = {
   async getSets({ forceRefresh = false } = {}) {
     if (setsCache && !forceRefresh) return setsCache;
 
-    try {
-      const url = `/api/ygopro/sets${forceRefresh ? '?refresh=1' : ''}`;
-      const data = await fetchJsonWithTimeout(url);
-      if (Array.isArray(data)) {
-        setsCache = data;
-        return data;
+    if (!isStaticHost()) {
+      try {
+        const url = `./api/ygopro/sets${forceRefresh ? '?refresh=1' : ''}`;
+        const data = await fetchJsonWithTimeout(url);
+        if (Array.isArray(data)) {
+          setsCache = data;
+          return data;
+        }
+      } catch {
+        markBackendUnavailable();
       }
-    } catch {
-      // Transparent fallback directly to YGOPRODeck
     }
 
     const raw = await fetchJsonWithTimeout(`${DIRECT_YGOPRO_BASE}/cardsets.php`);
@@ -481,12 +494,14 @@ export const api = {
     }
 
     let rawCards = null;
-    try {
-      const url = `/api/ygopro/set-cards?name=${encodeURIComponent(cleanName)}${forceRefresh ? '&refresh=1' : ''}`;
-      const res = await fetchJsonWithTimeout(url);
-      rawCards = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : null);
-    } catch {
-      // Transparent fallback directly to YGOPRODeck
+    if (!isStaticHost()) {
+      try {
+        const url = `./api/ygopro/set-cards?name=${encodeURIComponent(cleanName)}${forceRefresh ? '&refresh=1' : ''}`;
+        const res = await fetchJsonWithTimeout(url);
+        rawCards = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : null);
+      } catch {
+        markBackendUnavailable();
+      }
     }
 
     if (!rawCards) {
@@ -506,18 +521,20 @@ export const api = {
   async getArchetypes() {
     if (archetypesCache) return archetypesCache;
 
-    try {
-      const data = await fetchJsonWithTimeout('/api/ygopro/archetypes');
-      if (Array.isArray(data)) {
-        const list = data
-          .map((item) => (typeof item === 'string' ? item : item?.archetype_name))
-          .filter(Boolean)
-          .sort((a, b) => a.localeCompare(b));
-        archetypesCache = list;
-        return list;
+    if (!isStaticHost()) {
+      try {
+        const data = await fetchJsonWithTimeout('./api/ygopro/archetypes');
+        if (Array.isArray(data)) {
+          const list = data
+            .map((item) => (typeof item === 'string' ? item : item?.archetype_name))
+            .filter(Boolean)
+            .sort((a, b) => a.localeCompare(b));
+          archetypesCache = list;
+          return list;
+        }
+      } catch {
+        markBackendUnavailable();
       }
-    } catch {
-      // Transparent fallback
     }
 
     const raw = await fetchJsonWithTimeout(`${DIRECT_YGOPRO_BASE}/archetypes.php`);
@@ -609,31 +626,34 @@ export const api = {
     params.set('limit', String(needsLocalOwnedFilter ? 500 : limit));
     params.set('offset', String(needsLocalOwnedFilter ? 0 : offset));
 
-    try {
-      const res = await fetchJsonWithTimeout(`/api/ygopro/search?${params.toString()}`);
-      const list = Array.isArray(res?.data) ? res.data : [];
+    if (!isStaticHost()) {
+      try {
+        const res = await fetchJsonWithTimeout(`./api/ygopro/search?${params.toString()}`);
+        const list = Array.isArray(res?.data) ? res.data : [];
 
-      if (needsLocalOwnedFilter) {
-        const missingOnly = list.filter((c) => !store.isCardOwned(c.id));
+        if (needsLocalOwnedFilter) {
+          const missingOnly = list.filter((c) => !store.isCardOwned(c.id));
+          return {
+            data: missingOnly.slice(offset, offset + limit),
+            total: missingOnly.length,
+          };
+        }
+
         return {
-          data: missingOnly.slice(offset, offset + limit),
-          total: missingOnly.length,
+          data: list,
+          total: Number(res?.total ?? list.length),
         };
+      } catch {
+        markBackendUnavailable();
       }
-
-      return {
-        data: list,
-        total: Number(res?.total ?? list.length),
-      };
-    } catch {
-      // Transparent direct YGOPRODeck fallback
-      const raw = await directSearchFallback(filters);
-      const filtered = sortCardsClient(applyClientFilters(raw, filters), sort, filters.q);
-      return {
-        data: filtered.slice(offset, offset + limit),
-        total: filtered.length,
-      };
     }
+
+    const raw = await directSearchFallback(filters);
+    const filtered = sortCardsClient(applyClientFilters(raw, filters), sort, filters.q);
+    return {
+      data: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+    };
   },
 
   async lookupByCodeOrPasscode(query) {
@@ -641,16 +661,18 @@ export const api = {
     if (!clean) return [];
 
     // 1. Try local backend search first (handles passcode, normalized set code incl. IT legacy, & bilingual name)
-    try {
-      const res = await fetchJsonWithTimeout(
-        `/api/ygopro/search?q=${encodeURIComponent(clean)}&limit=25`
-      );
-      const data = Array.isArray(res?.data) ? res.data : [];
-      if (data.length > 0) {
-        return prioritizeLookupMatches(data, clean);
+    if (!isStaticHost()) {
+      try {
+        const res = await fetchJsonWithTimeout(
+          `./api/ygopro/search?q=${encodeURIComponent(clean)}&limit=25`
+        );
+        const data = Array.isArray(res?.data) ? res.data : [];
+        if (data.length > 0) {
+          return prioritizeLookupMatches(data, clean);
+        }
+      } catch {
+        markBackendUnavailable();
       }
-    } catch {
-      // Fall through to direct YGOPRODeck lookup
     }
 
     // 2. Direct fallback for passcode or name
