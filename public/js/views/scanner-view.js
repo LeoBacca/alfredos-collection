@@ -29,16 +29,18 @@ import {
   LANGUAGES,
 } from '../contracts.js';
 
-// Normalized Yu-Gi-Oh! card dimensions (59mm x 86mm aspect ratio)
-const CARD_W = 590;
-const CARD_H = 860;
+// High-resolution normalized Yu-Gi-Oh! card canvas (59mm x 86mm aspect ratio)
+// Higher resolution preserves tiny 1.5mm Set Code & Passcode strokes!
+const CARD_W = 826;
+const CARD_H = 1204;
 
-// Anatomical ROIs on a standard Yu-Gi-Oh! card (fractions of card width/height)
+// Exact Konami TCG anatomical ROIs (fractions of card width/height)
 const ROI = Object.freeze({
-  TITLE: { x: 0.06, y: 0.05, w: 0.76, h: 0.09 },
-  ARTWORK: { x: 0.12, y: 0.18, w: 0.76, h: 0.44 },
-  SETCODE: { x: 0.52, y: 0.61, w: 0.41, h: 0.08 },
-  PASSCODE: { x: 0.04, y: 0.91, w: 0.38, h: 0.07 },
+  TITLE:       { x: 0.055, y: 0.048, w: 0.755, h: 0.076 },
+  ARTWORK:     { x: 0.118, y: 0.182, w: 0.764, h: 0.520 },
+  SETCODE:     { x: 0.540, y: 0.710, w: 0.375, h: 0.036 },
+  SETCODE_ALT: { x: 0.045, y: 0.892, w: 0.370, h: 0.045 }, // Pendulum & Link monsters
+  PASSCODE:    { x: 0.024, y: 0.946, w: 0.365, h: 0.044 },
 });
 
 const TESSERACT_ESM_URLS = [
@@ -55,6 +57,10 @@ const state = {
   cameraActive: false,
   torchSupported: false,
   torchOn: false,
+  zoomSupported: false,
+  zoomMin: 1,
+  zoomMax: 1,
+  zoomCurrent: 1,
   autoScan: false,
   autoScanTimer: null,
   isScanning: false,
@@ -399,14 +405,44 @@ function runVisualMatch(artworkSig) {
 }
 
 /* ==========================================================================
-   Foil-Resistant Canvas Preprocessing for OCR
+   Foil-Resistant, Polarity-Aware & Illumination-Flattened OCR Preprocessing
    ========================================================================== */
+function sharpenGrayBuffer(buf, w, h, amount = 0.55) {
+  const out = new Float32Array(buf.length);
+  out.set(buf);
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const idx = row + x;
+      const center = buf[idx];
+      const lap =
+        4 * center -
+        buf[idx - 1] -
+        buf[idx + 1] -
+        buf[idx - w] -
+        buf[idx + w];
+      out[idx] = Math.max(0, Math.min(255, center + amount * lap));
+    }
+  }
+  return out;
+}
+
+/**
+ * Crops, upscales, flattens uneven shadow/foil illumination, sharpens strokes,
+ * and outputs crisp dark-ink-on-pure-white-background for Tesseract.
+ *
+ * invertMode:
+ *   - 'normal' : never invert (ideal for Set Code & Passcode which are dark ink on card border)
+ *   - 'invert' : force invert (for white/silver/gold text on dark headers)
+ *   - 'auto'   : compare dark stroke tail (p50 - p08) vs bright stroke tail (p92 - p50)
+ *                so dim indoor lighting NEVER falsely inverts black ink!
+ */
 function preprocessTextROI(sourceCanvas, roi, options = {}) {
-  const { scale = 2.3, pad = 14, forceInvert = false } = options;
-  const sx = Math.floor(roi.x * sourceCanvas.width);
-  const sy = Math.floor(roi.y * sourceCanvas.height);
-  const sw = Math.max(12, Math.floor(roi.w * sourceCanvas.width));
-  const sh = Math.max(12, Math.floor(roi.h * sourceCanvas.height));
+  const { scale = 2.4, pad = 18, invertMode = 'auto' } = options;
+  const sx = Math.max(0, Math.floor(roi.x * sourceCanvas.width));
+  const sy = Math.max(0, Math.floor(roi.y * sourceCanvas.height));
+  const sw = Math.max(12, Math.min(sourceCanvas.width - sx, Math.floor(roi.w * sourceCanvas.width)));
+  const sh = Math.max(12, Math.min(sourceCanvas.height - sy, Math.floor(roi.h * sourceCanvas.height)));
 
   const outW = Math.round(sw * scale);
   const outH = Math.round(sh * scale);
@@ -416,7 +452,7 @@ function preprocessTextROI(sourceCanvas, roi, options = {}) {
   canvas.height = outH + pad * 2;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-  // Quiet white margin dramatically boosts Tesseract single-line accuracy
+  // Pure white quiet margin around single-line crops dramatically improves Tesseract PSM 7
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -427,59 +463,122 @@ function preprocessTextROI(sourceCanvas, roi, options = {}) {
   const imgData = ctx.getImageData(pad, pad, outW, outH);
   const data = imgData.data;
   const count = outW * outH;
-  const lum = new Uint8Array(count);
+  const rawGray = new Float32Array(count);
   const hist = new Uint32Array(256);
 
-  let sum = 0;
   for (let i = 0; i < count; i++) {
     const p = i * 4;
-    const g = Math.round(0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]);
-    lum[i] = g;
-    hist[g]++;
-    sum += g;
+    const g = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+    rawGray[i] = g;
+    hist[Math.min(255, Math.max(0, Math.round(g)))]++;
   }
 
-  const mean = sum / count;
-  // Auto-invert dark card headers (Xyz, Link, Dark Spells, silver/gold foil letters on dark base)
-  const shouldInvert = forceInvert || mean < 118;
+  const percentile = (q) => {
+    const target = count * q;
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= target) return v;
+    }
+    return 255;
+  };
 
-  // Percentile-based adaptive contrast stretching (5%..95%)
-  let low = 0;
-  let high = 255;
-  let acc = 0;
-  const lowTarget = count * 0.05;
-  const highTarget = count * 0.95;
+  const p08 = percentile(0.08);
+  const p50 = percentile(0.50); // Median = true background luminance!
+  const p92 = percentile(0.92);
 
-  for (let v = 0; v < 256; v++) {
-    acc += hist[v];
-    if (acc >= lowTarget) {
-      low = v;
-      break;
+  const darkTail = p50 - p08;
+  const brightTail = p92 - p50;
+
+  let shouldInvert = false;
+  if (invertMode === 'invert') {
+    shouldInvert = true;
+  } else if (invertMode === 'normal') {
+    shouldInvert = false;
+  } else {
+    // Only invert when bright strokes stand out significantly more than dark strokes
+    // OR the card header background itself is very dark (e.g. Xyz black / dark Spell-Trap) with bright text
+    shouldInvert = (brightTail > darkTail * 1.25 && brightTail > 18) || (p50 < 62 && p92 > p50 + 25);
+  }
+
+  // Oriented gray where strokes are LOW values and background is HIGH values
+  const oriented = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    oriented[i] = shouldInvert ? 255 - rawGray[i] : rawGray[i];
+  }
+
+  // 1D horizontal sliding-window background estimate to remove left-to-right lamp glare / shadow gradients
+  const colBg = new Float32Array(outW);
+  const colMed = new Float32Array(outW);
+  const colSample = [];
+  for (let x = 0; x < outW; x++) {
+    colSample.length = 0;
+    for (let y = 0; y < outH; y += 2) {
+      colSample.push(oriented[y * outW + x]);
+    }
+    colSample.sort((a, b) => a - b);
+    // 72nd percentile of each column tracks background even across thick letters
+    colMed[x] = colSample[Math.min(colSample.length - 1, Math.floor(colSample.length * 0.72))];
+  }
+  const winR = Math.max(12, Math.round(outW * 0.08));
+  for (let x = 0; x < outW; x++) {
+    let s = 0;
+    let n = 0;
+    const x0 = Math.max(0, x - winR);
+    const x1 = Math.min(outW - 1, x + winR);
+    for (let k = x0; k <= x1; k++) {
+      s += colMed[k];
+      n++;
+    }
+    colBg[x] = Math.max(35, s / n);
+  }
+
+  // Flatten illumination relative to local column background (background -> ~245)
+  const flattened = new Float32Array(count);
+  for (let y = 0; y < outH; y++) {
+    const row = y * outW;
+    for (let x = 0; x < outW; x++) {
+      const idx = row + x;
+      const norm = (oriented[idx] / colBg[x]) * 242;
+      flattened[idx] = Math.max(0, Math.min(255, norm));
     }
   }
-  acc = 0;
-  for (let v = 0; v < 256; v++) {
-    acc += hist[v];
-    if (acc >= highTarget) {
-      high = v;
-      break;
-    }
+
+  // Unsharp mask to crisp up slightly soft iPhone close-up strokes
+  const sharp = sharpenGrayBuffer(flattened, outW, outH, 0.6);
+
+  // Re-compute dynamic range on sharpened flattened buffer
+  const fHist = new Uint32Array(256);
+  for (let i = 0; i < count; i++) {
+    fHist[Math.min(255, Math.max(0, Math.round(sharp[i])))]++;
   }
-  const span = Math.max(24, high - low);
+  const fPercentile = (q) => {
+    const target = count * q;
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += fHist[v];
+      if (acc >= target) return v;
+    }
+    return 255;
+  };
+
+  const inkLow = fPercentile(0.05);
+  const bgHigh = Math.max(inkLow + 28, fPercentile(0.75));
+  const span = bgHigh - inkLow;
 
   for (let i = 0; i < count; i++) {
-    let v = ((lum[i] - low) * 255) / span;
+    let v = ((sharp[i] - inkLow) / span);
     if (v < 0) v = 0;
-    else if (v > 255) v = 255;
+    else if (v > 1) v = 1;
 
-    if (shouldInvert) v = 255 - v;
-
-    // Soft S-curve contrast boost: cleans foil noise without erasing thin strokes
-    const norm = v / 255;
-    const boosted = norm < 0.5
-      ? 2 * norm * norm
-      : 1 - 2 * (1 - norm) * (1 - norm);
-    const out = Math.round(boosted * 255);
+    // Push background cleanly to pure white (> 0.78 -> 1.0) while keeping anti-aliased dark letter edges
+    let out;
+    if (v > 0.78) {
+      out = 255;
+    } else {
+      const s = v / 0.78;
+      out = Math.round((s * s * (3 - 2 * s)) * 255);
+    }
 
     const p = i * 4;
     data[p] = out;
@@ -488,8 +587,68 @@ function preprocessTextROI(sourceCanvas, roi, options = {}) {
     data[p + 3] = 255;
   }
 
+  // Erase horizontal card-frame border lines near top/bottom edges of the ROI crop
+  // (A continuous frame border has >58% dark pixels across the entire row; real text rows do not)
+  const edgeBand = Math.floor(outH * 0.26);
+  for (let y = 0; y < outH; y++) {
+    if (y >= edgeBand && y < outH - edgeBand) continue;
+    let darkCount = 0;
+    const rowStart = y * outW;
+    for (let x = 0; x < outW; x++) {
+      if (data[(rowStart + x) * 4] < 145) darkCount++;
+    }
+    if (darkCount > outW * 0.56) {
+      for (let yClean = Math.max(0, y - 1); yClean <= Math.min(outH - 1, y + 1); yClean++) {
+        const rs = yClean * outW;
+        for (let x = 0; x < outW; x++) {
+          const p = (rs + x) * 4;
+          data[p] = 255;
+          data[p + 1] = 255;
+          data[p + 2] = 255;
+        }
+      }
+    }
+  }
+
   ctx.putImageData(imgData, pad, pad);
   return canvas;
+}
+
+/**
+ * Prepares a clean, illumination-flattened full-image canvas for unaligned / 3:4 desk photos.
+ */
+function preprocessFullPhotoForOcr(img, maxDim = 1400) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  const scale = Math.min(1.5, maxDim / Math.max(iw, ih));
+  const w = Math.max(32, Math.round(iw * scale));
+  const h = Math.max(32, Math.round(ih * scale));
+
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const n = w * h;
+  const gray = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = i * 4;
+    gray[i] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+  }
+  const sharp = sharpenGrayBuffer(gray, w, h, 0.5);
+  for (let i = 0; i < n; i++) {
+    const p = i * 4;
+    const v = Math.round(sharp[i]);
+    d[p] = v;
+    d[p + 1] = v;
+    d[p + 2] = v;
+    d[p + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return c;
 }
 
 /* ==========================================================================
@@ -569,18 +728,53 @@ function repairNumericDigits(str) {
     .replace(/B/g, '8');
 }
 
+function resolveFuzzyPrefix(rawPrefix) {
+  const up = String(rawPrefix || '').toUpperCase();
+  if (!up) return up;
+  if (!state.allSets || state.allSets.length === 0) return up;
+
+  const knownCodes = new Set(
+    state.allSets.map((s) => String(s.set_code || '').toUpperCase()).filter(Boolean)
+  );
+  if (knownCodes.has(up)) return up;
+
+  // Common OCR confusion inside alphanumeric set prefixes (e.g. RAO1 / RAO01 -> RA01, MP2A -> MP24, L0B -> LOB)
+  const dedupZero = up.replace(/O0|0O/g, '0');
+  const variants = new Set([
+    up,
+    dedupZero,
+    dedupZero.replace(/O/g, '0'),
+    up.replace(/O/g, '0'),
+    up.replace(/0/g, 'O'),
+    up.replace(/I/g, '1'),
+    up.replace(/1/g, 'I'),
+    dedupZero.replace(/O/g, '0').replace(/I/g, '1'),
+  ]);
+  // Often last 2 chars of modern Yu-Gi-Oh! set prefixes are digits (RA01, MP24, OP25,MZMI)
+  if (up.length === 4) {
+    variants.add(up.slice(0, 2) + repairNumericDigits(up.slice(2)));
+  }
+  for (const v of variants) {
+    if (knownCodes.has(v)) return v;
+  }
+  return up;
+}
+
 function extractSetCodeCandidates(rawText) {
   if (!rawText) return [];
   const cleaned = rawText
     .toUpperCase()
-    .replace(/[–—~_.]/g, '-')
+    .replace(/[–—~_.:]/g, '-')
     .replace(/\s*-\s*/g, '-');
 
   const results = new Set();
-  const regex = /([A-Z0-9]{2,6})-([A-Z]{0,3})([0-9OILSBZGDQ]{2,4})/g;
+  const regex = /([A-Z0-9]{2,6})-([A-Z0-9]{0,3}?)([0-9OILSBZGDQ]{2,4})\b/g;
   let match;
   while ((match = regex.exec(cleaned)) !== null) {
-    const [, prefix, region, rawNum] = match;
+    const [, rawPrefix, rawRegion, rawNum] = match;
+    const prefix = resolveFuzzyPrefix(rawPrefix);
+    // Region is letters only (IT, EN, FR, DE, ES, PT, JP, E, I, etc.)
+    const region = rawRegion.replace(/[^A-Z]/g, '');
     const fixedNum = repairNumericDigits(rawNum).replace(/[^0-9]/g, '');
     if (fixedNum.length >= 2 && fixedNum.length <= 4) {
       const candidate = `${prefix}-${region}${fixedNum}`;
@@ -595,22 +789,58 @@ function extractSetCodeCandidates(rawText) {
 
 function extractPasscodeCandidates(rawText) {
   if (!rawText) return [];
-  const repaired = repairNumericDigits(rawText).replace(/[^0-9\s]/g, ' ');
-  const matches = repaired.match(/\b\d{7,8}\b/g) || [];
-  // Also try joining separated digits if OCR inserted a space in an 8-digit code
-  const compact = repaired.replace(/\s+/g, '');
-  if (/^\d{7,8}$/.test(compact) && !matches.includes(compact)) {
-    matches.push(compact);
+  const results = new Set();
+  // 1. Direct digit sequences before aggressive global replacement
+  const direct = String(rawText).match(/\b\d{7,8}\b/g) || [];
+  for (const d of direct) results.add(d);
+
+  // 2. Token-by-token digit repair for pure code tokens
+  const tokens = String(rawText).split(/\s+/);
+  for (const tok of tokens) {
+    const stripped = tok.replace(/[^A-Za-z0-9]/g, '');
+    if (stripped.length >= 7 && stripped.length <= 9) {
+      const rep = repairNumericDigits(stripped);
+      if (/^\d{7,8}$/.test(rep)) {
+        results.add(rep);
+      }
+    }
   }
-  return Array.from(new Set(matches));
+
+  // 3. Compact join if single-line passcode ROI had an internal space (e.g. "1455 8127")
+  if (rawText.length <= 16) {
+    const compact = repairNumericDigits(rawText).replace(/[^0-9]/g, '');
+    if (/^\d{7,8}$/.test(compact)) {
+      results.add(compact);
+    }
+  }
+  return Array.from(results);
+}
+
+function repairAlphaWords(text) {
+  return String(text || '')
+    .split(/\s+/)
+    .map((word) => {
+      // If token has mostly letters, fix 0->O and 1->I inside words (e.g. FI0RITURA -> FIORITURA, SPR1NG -> SPRING)
+      const letters = (word.match(/[A-Za-zÀ-ÿ]/g) || []).length;
+      if (letters >= 2) {
+        return word.replace(/0/g, 'O').replace(/1/g, 'I');
+      }
+      return word;
+    })
+    .join(' ');
 }
 
 function cleanCardTitleOCR(rawText) {
-  return String(rawText || '')
+  let s = String(rawText || '')
     .replace(/[\r\n]+/g, ' ')
-    .replace(/[^a-zA-ZÀ-ÿ0-9\s'\-:]/g, ' ')
+    .replace(/[^a-zA-ZÀ-ÿ0-9\s'\-&]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  // Strip stray 1-char border artifacts at start/end (e.g. "| ASH BLOSSOM..." or "...SPRING I")
+  s = s.replace(/^[|Il1!jJ]\s+/, '').replace(/\s+[|Il1!jJ@]$/, '');
+  s = repairAlphaWords(s);
+  return s.trim();
 }
 
 function normalizeForMatch(str) {
@@ -623,24 +853,256 @@ function normalizeForMatch(str) {
     .trim();
 }
 
+function diceBigramSimilarity(a, b) {
+  const s1 = a.replace(/\s+/g, '');
+  const s2 = b.replace(/\s+/g, '');
+  if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+  if (s1.length < 2 || s2.length < 2) return 0;
+
+  const bigrams = new Map();
+  for (let i = 0; i < s1.length - 1; i++) {
+    const bg = s1.slice(i, i + 2);
+    bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
+  }
+  let hits = 0;
+  for (let i = 0; i < s2.length - 1; i++) {
+    const bg = s2.slice(i, i + 2);
+    const count = bigrams.get(bg) || 0;
+    if (count > 0) {
+      bigrams.set(bg, count - 1);
+      hits++;
+    }
+  }
+  return (2 * hits) / ((s1.length - 1) + (s2.length - 1));
+}
+
 function scoreTitleSimilarity(query, cardName) {
   const q = normalizeForMatch(query);
   const c = normalizeForMatch(cardName);
   if (!q || !c) return 0;
   if (q === c) return 1;
-  if (c.includes(q) && q.length >= 4) return 0.88;
+  if (c.includes(q) && q.length >= 5) return 0.92;
 
-  const qTokens = q.split(' ').filter((t) => t.length >= 2);
-  const cTokens = c.split(' ').filter((t) => t.length >= 2);
-  if (qTokens.length === 0 || cTokens.length === 0) return 0;
+  const dice = diceBigramSimilarity(q, c);
+
+  const qTokens = q.split(' ').filter((t) => t.length >= 3);
+  const cTokens = c.split(' ').filter((t) => t.length >= 3);
+  if (qTokens.length === 0 || cTokens.length === 0) return dice;
 
   let matched = 0;
   for (const qt of qTokens) {
-    if (cTokens.some((ct) => ct === qt || ct.startsWith(qt) || (qt.length >= 4 && ct.includes(qt)))) {
+    if (
+      cTokens.some(
+        (ct) =>
+          ct === qt ||
+          ct.startsWith(qt) ||
+          qt.startsWith(ct) ||
+          diceBigramSimilarity(qt, ct) >= 0.72
+      )
+    ) {
       matched++;
     }
   }
-  return matched / Math.max(qTokens.length, cTokens.length * 0.85);
+  const tokenScore = matched / Math.max(qTokens.length, cTokens.length * 0.85);
+  return Math.max(dice, dice * 0.55 + tokenScore * 0.45);
+}
+
+const TITLE_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'into', 'card', 'monster', 'spell', 'trap',
+  'del', 'della', 'dello', 'degli', 'delle', 'dalla', 'dalle', 'con', 'nel', 'nella', 'alla', 'alle', 'gli', 'una', 'uno',
+]);
+
+/**
+ * Typo-tolerant multi-keyword card search!
+ * YGOPRODeck's `fname=` rejects the entire query if even 1 symbol (like `&` read as `8`) or 1 letter is off.
+ * Querying the strongest individual keywords/stems in parallel and ranking by Dice bigram similarity
+ * recovers the exact card even with noisy camera OCR!
+ */
+async function fuzzySearchByOcrTitle(rawOcrTitle) {
+  const norm = normalizeForMatch(rawOcrTitle);
+  if (norm.length < 3) return [];
+
+  const words = norm
+    .split(' ')
+    .filter((w) => w.length >= 4 && !TITLE_STOPWORDS.has(w) && !/^\d+$/.test(w));
+
+  // Rank keywords by length descending (longer words are far more specific in Yu-Gi-Oh!)
+  const sortedWords = [...new Set(words)].sort((a, b) => b.length - a.length);
+
+  const queries = new Set();
+  if (norm.length >= 4 && norm.length <= 34 && !/\b\d\b/.test(norm)) {
+    queries.add(rawOcrTitle);
+  }
+  for (const w of sortedWords.slice(0, 3)) {
+    queries.add(w);
+    // Add 5-char stem for long words in case the ending was clipped or blurred
+    if (w.length >= 7) {
+      queries.add(w.slice(0, 5));
+    }
+  }
+
+  const queryList = Array.from(queries).slice(0, 4);
+  if (queryList.length === 0) return [];
+
+  const responses = await Promise.all(
+    queryList.map((q) => api.searchCards({ q, limit: 35 }).catch(() => ({ data: [] })))
+  );
+
+  const uniqueCards = new Map();
+  for (const res of responses) {
+    const arr = Array.isArray(res?.data) ? res.data : [];
+    for (const c of arr) {
+      if (c?.id && !uniqueCards.has(c.id)) {
+        uniqueCards.set(c.id, c);
+      }
+    }
+  }
+
+  const scored = [];
+  for (const card of uniqueCards.values()) {
+    const sim = Math.max(
+      scoreTitleSimilarity(rawOcrTitle, card.name || ''),
+      scoreTitleSimilarity(rawOcrTitle, card.name_en || '')
+    );
+    if (sim >= 0.44) {
+      scored.push({ card, sim });
+    }
+  }
+
+  scored.sort((a, b) => b.sim - a.sim);
+  return scored.slice(0, 6);
+}
+
+/**
+ * Extracts a candidate card title line from multi-line full-photo OCR output,
+ * ignoring Yu-Gi-Oh! rulebook boilerplate, stats, and copyright lines.
+ */
+function pickTitleLineFromFullText(fullText) {
+  if (!fullText) return '';
+  const IGNORE_LINE = /\b(ATK|DEF|KONAMI|SHUEISHA|STUDIO\s*DICE|EDITION|EDIZIONE|REPLICA|TUNER|EFFECT|EFFETTO|FUSION|SYNCHRO|PENDULUM|SPELL\s*CARD|CARTA\s*MAGIA|TRAP\s*CARD|CARTA\s*TRAPPOLA)\b/i;
+
+  const lines = String(fullText)
+    .split(/[\r\n]+/)
+    .map((l) => cleanCardTitleOCR(l))
+    .filter((l) => l.length >= 4 && l.length <= 46 && !IGNORE_LINE.test(l));
+
+  for (const line of lines) {
+    const alphaCount = (line.match(/[A-Za-zÀ-ÿ]/g) || []).length;
+    if (alphaCount >= 4) {
+      return line;
+    }
+  }
+  return '';
+}
+
+/**
+ * Automatically detects a rectangular card sitting on a contrasting desk/playmat/hand
+ * inside a wider photo (e.g. a 3:4 iPhone native photo!).
+ */
+function detectCardBoundsOnBackground(img) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return null;
+
+  const sw = 180;
+  const sh = Math.max(60, Math.round((ih / iw) * sw));
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, sw, sh);
+  const d = ctx.getImageData(0, 0, sw, sh).data;
+
+  // Sample outer perimeter pixels to model background RGB
+  let bgR = 0;
+  let bgG = 0;
+  let bgB = 0;
+  let bgN = 0;
+  const addBg = (x, y) => {
+    const p = (y * sw + x) * 4;
+    bgR += d[p];
+    bgG += d[p + 1];
+    bgB += d[p + 2];
+    bgN++;
+  };
+  for (let x = 0; x < sw; x += 2) {
+    addBg(x, 1);
+    addBg(x, sh - 2);
+  }
+  for (let y = 0; y < sh; y += 2) {
+    addBg(1, y);
+    addBg(sw - 2, y);
+  }
+  bgR /= bgN;
+  bgG /= bgN;
+  bgB /= bgN;
+
+  // Compute border color variance to adapt threshold
+  let bgVar = 0;
+  for (let x = 0; x < sw; x += 4) {
+    const p = (1 * sw + x) * 4;
+    bgVar += Math.abs(d[p] - bgR) + Math.abs(d[p + 1] - bgG) + Math.abs(d[p + 2] - bgB);
+  }
+  const avgBorderDiff = bgVar / Math.max(1, Math.ceil(sw / 4));
+  const thresh = Math.max(42, avgBorderDiff * 2.3);
+
+  const rowHits = new Uint16Array(sh);
+  const colHits = new Uint16Array(sw);
+  let fgTotal = 0;
+
+  for (let y = 3; y < sh - 3; y++) {
+    for (let x = 3; x < sw - 3; x++) {
+      const p = (y * sw + x) * 4;
+      const diff = Math.abs(d[p] - bgR) + Math.abs(d[p + 1] - bgG) + Math.abs(d[p + 2] - bgB);
+      if (diff > thresh) {
+        rowHits[y]++;
+        colHits[x]++;
+        fgTotal++;
+      }
+    }
+  }
+
+  // If foreground covers almost everything (>88%) or almost nothing (<12%), photo is already full-bleed or uniform
+  const ratioFg = fgTotal / (sw * sh);
+  if (ratioFg < 0.12 || ratioFg > 0.88) return null;
+
+  const minRowCount = sw * 0.22;
+  const minColCount = sh * 0.22;
+  let top = -1;
+  let bottom = -1;
+  let left = -1;
+  let right = -1;
+
+  for (let y = 3; y < sh - 3; y++) {
+    if (rowHits[y] >= minRowCount) { top = y; break; }
+  }
+  for (let y = sh - 4; y >= 3; y--) {
+    if (rowHits[y] >= minRowCount) { bottom = y; break; }
+  }
+  for (let x = 3; x < sw - 3; x++) {
+    if (colHits[x] >= minColCount) { left = x; break; }
+  }
+  for (let x = sw - 4; x >= 3; x--) {
+    if (colHits[x] >= minColCount) { right = x; break; }
+  }
+
+  if (top < 0 || left < 0 || bottom - top < sh * 0.30 || right - left < sw * 0.25) {
+    return null;
+  }
+
+  const bw = (right - left) / sw * iw;
+  const bh = (bottom - top) / sh * ih;
+  const aspect = bw / bh;
+  // Sanity-check that detected object resembles a vertical card (0.52 .. 0.86)
+  if (aspect < 0.50 || aspect > 0.88) return null;
+
+  return {
+    sx: Math.max(0, (left / sw) * iw),
+    sy: Math.max(0, (top / sh) * ih),
+    sw: Math.min(iw, bw),
+    sh: Math.min(ih, bh),
+  };
 }
 
 /* ==========================================================================
@@ -680,7 +1142,7 @@ function captureCardFrameToCanvas() {
     return true;
   }
 
-  // Case 2: Uploaded / captured static photo
+  // Case 2: Uploaded / captured static photo (e.g. iPhone native camera 3:4 macro photo!)
   if (state.photoImage && state.photoImage.naturalWidth > 0) {
     const img = state.photoImage;
     const iw = img.naturalWidth;
@@ -692,15 +1154,21 @@ function captureCardFrameToCanvas() {
     let sw = iw;
     let sh = ih;
 
-    // If the photo is already roughly Yu-Gi-Oh! card proportions (59/86 ≈ 0.686), use full image!
-    // Otherwise crop the centered 59:86 card area (e.g. from a wide mobile photo).
-    if (ratio < 0.56 || ratio > 0.80) {
+    // 1. First try automatic foreground card detection if card sits on a desk/hand/playmat!
+    const detected = detectCardBoundsOnBackground(img);
+    if (detected) {
+      sx = detected.sx;
+      sy = detected.sy;
+      sw = detected.sw;
+      sh = detected.sh;
+    } else if (ratio < 0.62 || ratio > 0.74) {
+      // 2. Otherwise if not already exact Yu-Gi-Oh! ratio (~0.686), crop centered 59:86 region
       const targetRatio = 59 / 86;
       if (ratio > targetRatio) {
-        sh = ih * 0.88;
+        sh = ih * 0.90;
         sw = sh * targetRatio;
       } else {
-        sw = iw * 0.88;
+        sw = iw * 0.90;
         sh = sw / targetRatio;
       }
       sx = (iw - sw) / 2;
@@ -868,66 +1336,48 @@ async function runHybridScan({ isAuto = false } = {}) {
     let gotExactIdMatch = false;
 
     if (worker) {
-      // 2A. Set Code ROI (e.g. RA01-IT008, LOB-E001, LDD-I001)
-      setScanningUIState(true, 'Lettura Codice Set...');
-      const setCodeCanvas = preprocessTextROI(cardCanvas, ROI.SETCODE, { scale: 2.5 });
-      await worker.setParameters({
-        tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ',
-      });
-      const setCodeRes = await worker.recognize(setCodeCanvas);
-      trace.setCodeRaw = (setCodeRes?.data?.text || '').replace(/\s+/g, ' ').trim();
-      const detectedCodes = extractSetCodeCandidates(trace.setCodeRaw);
-
-      for (const code of detectedCodes) {
-        // Check locked set cards first (zero network latency!)
-        if (state.lockedSetCards.length > 0) {
-          const localMatches = state.lockedSetCards.filter((c) => {
-            const prints = getCardPrintsList(c);
-            return prints.some((p) => matchSetCodes(p.set_code, code));
-          });
-          for (const card of localMatches) {
-            collected.push({
-              card,
-              confidence: 97,
-              priority: 5,
-              method: `Codice ${code}`,
-              matchedSetCode: code,
+      const resolveCodesIntoCandidates = async (codes) => {
+        let hit = false;
+        for (const code of codes) {
+          if (state.lockedSetCards.length > 0) {
+            const localMatches = state.lockedSetCards.filter((c) => {
+              const prints = getCardPrintsList(c);
+              return prints.some((p) => matchSetCodes(p.set_code, code));
             });
-            gotExactIdMatch = true;
-          }
-        }
-
-        // Global API lookup for Set Code
-        try {
-          const apiMatches = await api.lookupByCodeOrPasscode(code);
-          if (Array.isArray(apiMatches) && apiMatches.length > 0) {
-            for (const card of apiMatches.slice(0, 4)) {
+            for (const card of localMatches) {
               collected.push({
                 card,
-                confidence: 96,
+                confidence: 98,
                 priority: 5,
                 method: `Codice ${code}`,
                 matchedSetCode: code,
               });
-              gotExactIdMatch = true;
+              hit = true;
             }
           }
-        } catch (err) {
-          console.warn('[Scanner] Set code lookup failed:', err);
+          try {
+            const apiMatches = await api.lookupByCodeOrPasscode(code);
+            if (Array.isArray(apiMatches) && apiMatches.length > 0) {
+              for (const card of apiMatches.slice(0, 4)) {
+                collected.push({
+                  card,
+                  confidence: 97,
+                  priority: 5,
+                  method: `Codice ${code}`,
+                  matchedSetCode: code,
+                });
+                hit = true;
+              }
+            }
+          } catch (err) {
+            console.warn('[Scanner] Set code lookup failed:', err);
+          }
         }
-      }
+        return hit;
+      };
 
-      // 2B. 8-Digit Passcode ROI (bottom-left)
-      if (!gotExactIdMatch) {
-        setScanningUIState(true, 'Lettura Passcode 8 cifre...');
-        const passcodeCanvas = preprocessTextROI(cardCanvas, ROI.PASSCODE, { scale: 2.6 });
-        await worker.setParameters({
-          tessedit_char_whitelist: '0123456789OILSBZG ',
-        });
-        const passRes = await worker.recognize(passcodeCanvas);
-        trace.passcodeRaw = (passRes?.data?.text || '').replace(/\s+/g, ' ').trim();
-        const passcodes = extractPasscodeCandidates(trace.passcodeRaw);
-
+      const resolvePasscodesIntoCandidates = async (passcodes) => {
+        let hit = false;
         for (const passcode of passcodes) {
           const numericId = Number(passcode);
           if (state.lockedSetCards.length > 0) {
@@ -937,15 +1387,14 @@ async function runHybridScan({ isAuto = false } = {}) {
             if (localHit) {
               collected.push({
                 card: localHit,
-                confidence: 98,
+                confidence: 99,
                 priority: 5,
                 method: `Passcode ${passcode}`,
                 matchedSetCode: localHit.setEntry?.set_code || null,
               });
-              gotExactIdMatch = true;
+              hit = true;
             }
           }
-
           try {
             const apiMatches = await api.lookupByCodeOrPasscode(passcode);
             if (Array.isArray(apiMatches) && apiMatches.length > 0) {
@@ -957,70 +1406,182 @@ async function runHybridScan({ isAuto = false } = {}) {
                   method: `Passcode ${passcode}`,
                   matchedSetCode: null,
                 });
-                gotExactIdMatch = true;
+                hit = true;
               }
             }
           } catch (err) {
             console.warn('[Scanner] Passcode lookup failed:', err);
           }
         }
+        return hit;
+      };
+
+      const resolveTitleIntoCandidates = async (titleStr) => {
+        if (!titleStr || titleStr.length < 3) return false;
+        let hit = false;
+
+        if (state.lockedSetCards.length > 0) {
+          const fuzzyLocal = state.lockedSetCards
+            .map((card) => ({
+              card,
+              score: Math.max(
+                scoreTitleSimilarity(titleStr, card.name),
+                scoreTitleSimilarity(titleStr, card.name_en || '')
+              ),
+            }))
+            .filter((x) => x.score >= 0.44)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 4);
+
+          for (const item of fuzzyLocal) {
+            collected.push({
+              card: item.card,
+              confidence: Math.round(Math.min(94, item.score * 95)),
+              priority: 3,
+              method: 'Titolo OCR',
+              matchedSetCode: item.card.setEntry?.set_code || null,
+            });
+            hit = true;
+          }
+        }
+
+        try {
+          const fuzzyGlobal = await fuzzySearchByOcrTitle(titleStr);
+          for (const item of fuzzyGlobal) {
+            collected.push({
+              card: item.card,
+              confidence: Math.max(60, Math.round(Math.min(94, item.sim * 96))),
+              priority: 3,
+              method: 'Titolo OCR',
+              matchedSetCode: null,
+            });
+            hit = true;
+          }
+        } catch (err) {
+          console.warn('[Scanner] Title search failed:', err);
+        }
+        return hit;
+      };
+
+      // 2A. Set Code ROI (standard below-art right + Pendulum/Link bottom-left) with PSM 7 (SINGLE_LINE)
+      setScanningUIState(true, 'Lettura Codice Set...');
+      const setCodeCanvas = preprocessTextROI(cardCanvas, ROI.SETCODE, {
+        scale: 2.6,
+        invertMode: 'auto',
+      });
+      await worker.setParameters({
+        tessedit_pageseg_mode: '7',
+        tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ',
+      });
+      const setCodeRes = await worker.recognize(setCodeCanvas);
+      trace.setCodeRaw = (setCodeRes?.data?.text || '').replace(/\s+/g, ' ').trim();
+      let detectedCodes = extractSetCodeCandidates(trace.setCodeRaw);
+
+      if (detectedCodes.length === 0) {
+        const altSetCanvas = preprocessTextROI(cardCanvas, ROI.SETCODE_ALT, {
+          scale: 2.6,
+          invertMode: 'auto',
+        });
+        const altRes = await worker.recognize(altSetCanvas);
+        const altRaw = (altRes?.data?.text || '').replace(/\s+/g, ' ').trim();
+        const altCodes = extractSetCodeCandidates(altRaw);
+        if (altCodes.length > 0) {
+          trace.setCodeRaw = altRaw;
+          detectedCodes = altCodes;
+        }
       }
 
-      // 2C. Card Title ROI (top banner — runs when Code & Passcode didn't find an exact match)
+      if (detectedCodes.length > 0) {
+        gotExactIdMatch = await resolveCodesIntoCandidates(detectedCodes);
+      }
+
+      // 2B. 8-Digit Passcode ROI (bottom-left below border) with PSM 7 (SINGLE_LINE)
+      if (!gotExactIdMatch) {
+        setScanningUIState(true, 'Lettura Passcode 8 cifre...');
+        const passcodeCanvas = preprocessTextROI(cardCanvas, ROI.PASSCODE, {
+          scale: 2.8,
+          invertMode: 'auto',
+        });
+        await worker.setParameters({
+          tessedit_pageseg_mode: '7',
+          tessedit_char_whitelist: '0123456789OILSBZGDQ ',
+        });
+        const passRes = await worker.recognize(passcodeCanvas);
+        trace.passcodeRaw = (passRes?.data?.text || '').replace(/\s+/g, ' ').trim();
+        const passcodes = extractPasscodeCandidates(trace.passcodeRaw);
+        if (passcodes.length > 0) {
+          gotExactIdMatch = await resolvePasscodesIntoCandidates(passcodes);
+        }
+      }
+
+      // 2C. Card Title ROI (dual-polarity fallback for shiny silver/gold foil titles!)
       if (!gotExactIdMatch) {
         setScanningUIState(true, 'Lettura Titolo Carta...');
-        const titleCanvas = preprocessTextROI(cardCanvas, ROI.TITLE, { scale: 2.2 });
         await worker.setParameters({
+          tessedit_pageseg_mode: '7',
           tessedit_char_whitelist: '',
         });
-        const titleRes = await worker.recognize(titleCanvas);
-        trace.titleRaw = cleanCardTitleOCR(titleRes?.data?.text || '');
 
-        if (trace.titleRaw.length >= 3) {
-          // Local fuzzy match in locked expansion
-          if (state.lockedSetCards.length > 0) {
-            const fuzzyLocal = state.lockedSetCards
-              .map((card) => ({
-                card,
-                score: Math.max(
-                  scoreTitleSimilarity(trace.titleRaw, card.name),
-                  scoreTitleSimilarity(trace.titleRaw, card.name_en || '')
-                ),
-              }))
-              .filter((x) => x.score >= 0.42)
-              .sort((a, b) => b.score - a.score)
-              .slice(0, 4);
+        const titleCanvasAuto = preprocessTextROI(cardCanvas, ROI.TITLE, {
+          scale: 2.2,
+          invertMode: 'auto',
+        });
+        const titleResAuto = await worker.recognize(titleCanvasAuto);
+        let bestTitle = cleanCardTitleOCR(titleResAuto?.data?.text || '');
+        let titleMatched = await resolveTitleIntoCandidates(bestTitle);
 
-            for (const item of fuzzyLocal) {
-              collected.push({
-                card: item.card,
-                confidence: Math.round(Math.min(92, item.score * 90)),
-                priority: 3,
-                method: 'Titolo OCR',
-                matchedSetCode: item.card.setEntry?.set_code || null,
-              });
+        // If auto polarity failed (e.g. tricky Ultra/Secret Rare specular foil), try explicit opposite polarity!
+        if (!titleMatched) {
+          const titleCanvasInv = preprocessTextROI(cardCanvas, ROI.TITLE, {
+            scale: 2.2,
+            invertMode: 'invert',
+          });
+          const titleResInv = await worker.recognize(titleCanvasInv);
+          const invTitle = cleanCardTitleOCR(titleResInv?.data?.text || '');
+          if (invTitle.length >= 3 && invTitle !== bestTitle) {
+            const invHit = await resolveTitleIntoCandidates(invTitle);
+            if (invHit || invTitle.length > bestTitle.length) {
+              bestTitle = invTitle;
+              titleMatched = invHit;
             }
           }
+        }
+        trace.titleRaw = bestTitle;
+      }
 
-          // Global API search by OCR title
-          try {
-            const searchRes = await api.searchCards({ q: trace.titleRaw, limit: 8 });
-            const hits = Array.isArray(searchRes?.data) ? searchRes.data : [];
-            for (const card of hits.slice(0, 5)) {
-              const sim = Math.max(
-                scoreTitleSimilarity(trace.titleRaw, card.name),
-                scoreTitleSimilarity(trace.titleRaw, card.name_en || '')
-              );
-              collected.push({
-                card,
-                confidence: Math.max(58, Math.round(Math.min(91, sim * 92))),
-                priority: 3,
-                method: 'Titolo OCR',
-                matchedSetCode: null,
-              });
-            }
-          } catch (err) {
-            console.warn('[Scanner] Title search failed:', err);
+      // 2D. Full-Frame Multi-Line Fallback (handles unaligned handheld shots OR 3:4 desk photos!)
+      const bestConfSoFar = collected.reduce((m, c) => Math.max(m, c.confidence || 0), 0);
+      if (!gotExactIdMatch && bestConfSoFar < 82 && !isAuto) {
+        setScanningUIState(true, 'Scansione estesa intera immagine...');
+        await worker.setParameters({
+          tessedit_pageseg_mode: '6',
+          tessedit_char_whitelist: '',
+        });
+        const fullSource = state.photoImage
+          ? preprocessFullPhotoForOcr(state.photoImage, 1400)
+          : preprocessFullPhotoForOcr(cardCanvas, 1000);
+        const fullRes = await worker.recognize(fullSource);
+        const fullText = fullRes?.data?.text || '';
+
+        const fullCodes = extractSetCodeCandidates(fullText);
+        if (fullCodes.length > 0) {
+          trace.setCodeRaw = trace.setCodeRaw || fullCodes[0];
+          gotExactIdMatch = await resolveCodesIntoCandidates(fullCodes);
+        }
+
+        if (!gotExactIdMatch) {
+          const fullPass = extractPasscodeCandidates(fullText);
+          if (fullPass.length > 0) {
+            trace.passcodeRaw = trace.passcodeRaw || fullPass[0];
+            gotExactIdMatch = await resolvePasscodesIntoCandidates(fullPass);
+          }
+        }
+
+        if (!gotExactIdMatch) {
+          const candidateLine = pickTitleLineFromFullText(fullText);
+          if (candidateLine) {
+            trace.titleRaw = candidateLine;
+            await resolveTitleIntoCandidates(candidateLine);
           }
         }
       }
@@ -1080,6 +1641,14 @@ async function startCamera() {
     {
       video: {
         facingMode: { ideal: 'environment' },
+        width: { ideal: 2560 },
+        height: { ideal: 1440 },
+      },
+      audio: false,
+    },
+    {
+      video: {
+        facingMode: { ideal: 'environment' },
         width: { ideal: 1920 },
         height: { ideal: 1080 },
       },
@@ -1121,10 +1690,26 @@ async function startCamera() {
   state.cameraActive = true;
   state.torchOn = false;
 
-  // Check flashlight / torch capability (iPhone / Android back camera)
+  // Check flashlight / torch & hardware zoom/focus capabilities (crucial for iPhone Pro close-up focus!)
+  state.zoomSupported = false;
+  state.zoomCurrent = 1;
   try {
     const caps = state.videoTrack?.getCapabilities?.();
     state.torchSupported = Boolean(caps && caps.torch);
+
+    if (caps?.focusMode && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+      state.videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    }
+
+    if (caps?.zoom && typeof caps.zoom === 'object' && caps.zoom.max > 1.2) {
+      state.zoomSupported = true;
+      state.zoomMin = caps.zoom.min || 1;
+      state.zoomMax = Math.min(3, caps.zoom.max);
+      // Default to 1.6x on iPhone so user can hold phone at ~20cm where the 1x lens focuses razor-sharp!
+      const defaultZoom = Math.min(state.zoomMax, Math.max(state.zoomMin, 1.6));
+      state.zoomCurrent = Number(defaultZoom.toFixed(1));
+      state.videoTrack.applyConstraints({ advanced: [{ zoom: state.zoomCurrent }] }).catch(() => {});
+    }
   } catch {
     state.torchSupported = false;
   }
@@ -1160,6 +1745,8 @@ function stopCameraStreamOnly() {
   state.cameraActive = false;
   state.torchSupported = false;
   state.torchOn = false;
+  state.zoomSupported = false;
+  state.zoomCurrent = 1;
 
   const videoEl = state.container?.querySelector('#scanner-video');
   if (videoEl) {
@@ -1192,6 +1779,24 @@ async function toggleTorch() {
   } catch (err) {
     console.warn('[Scanner] Torch toggle failed:', err);
     showToast('Torcia non supportata su questo obiettivo', 'warning');
+  }
+}
+
+async function cycleCameraZoom() {
+  if (!state.videoTrack || !state.zoomSupported) return;
+  const steps = [1, 1.6, 2.2].filter((z) => z >= state.zoomMin && z <= state.zoomMax + 0.05);
+  if (steps.length <= 1) return;
+  const curIdx = steps.findIndex((z) => Math.abs(z - state.zoomCurrent) < 0.2);
+  const nextZoom = Number(Math.min(state.zoomMax, steps[(curIdx + 1) % steps.length]).toFixed(1));
+  try {
+    await state.videoTrack.applyConstraints({
+      advanced: [{ zoom: nextZoom }],
+    });
+    state.zoomCurrent = nextZoom;
+    updateCameraControlsUI();
+    showToast(`Zoom fotocamera: ${nextZoom}x (tieni l'iPhone a ~20 cm)`, 'info', 1800);
+  } catch (err) {
+    console.warn('[Scanner] Zoom apply failed:', err);
   }
 }
 
@@ -1444,7 +2049,7 @@ function setScanningUIState(scanning, hintText = '') {
     } else if (state.autoScan) {
       hintEl.textContent = 'Auto-Scan attivo · Inquadra una nuova carta';
     } else if (state.cameraActive) {
-      hintEl.textContent = 'Allinea la carta nel mirino 59:86 e premi Scansiona';
+      hintEl.textContent = 'Tieni a ~20 cm (ben a fuoco!) nel mirino e premi Scansiona';
     } else if (state.photoImage) {
       hintEl.textContent = 'Foto caricata · Premi Scansiona per rianalizzare';
     } else {
@@ -1461,6 +2066,7 @@ function updateCameraControlsUI() {
   const viewport = state.container.querySelector('#scanner-viewport');
   const toggleCamBtn = state.container.querySelector('#btn-toggle-camera');
   const torchBtn = state.container.querySelector('#btn-toggle-torch');
+  const zoomBtn = state.container.querySelector('#btn-cycle-zoom');
   const autoBtn = state.container.querySelector('#btn-toggle-autoscan');
   const liveBadge = state.container.querySelector('#scanner-live-badge');
 
@@ -1480,6 +2086,11 @@ function updateCameraControlsUI() {
     torchBtn.hidden = !state.cameraActive || !state.torchSupported;
     torchBtn.classList.toggle('btn-primary', state.torchOn);
     torchBtn.textContent = state.torchOn ? '🔦 Flash ON' : '🔦 Flash';
+  }
+
+  if (zoomBtn) {
+    zoomBtn.hidden = !state.cameraActive || !state.zoomSupported;
+    zoomBtn.textContent = `🔍 ${state.zoomCurrent}x`;
   }
 
   if (autoBtn) {
@@ -1535,11 +2146,22 @@ function renderResultsDrawer() {
   if (!host) return;
 
   if (state.candidates.length === 0) {
+    const emptyTraceHtml = state.lastScanTrace
+      ? `
+        <div class="scanner-ocr-trace" style="margin-top:12px;">
+          <span><strong>Tempo:</strong> ${state.lastScanTrace.elapsedMs}ms</span>
+          ${state.lastScanTrace.setCodeRaw ? `<span><strong>OCR Set:</strong> ${escapeHtml(state.lastScanTrace.setCodeRaw)}</span>` : '<span><strong>OCR Set:</strong> —</span>'}
+          ${state.lastScanTrace.passcodeRaw ? `<span><strong>OCR ID:</strong> ${escapeHtml(state.lastScanTrace.passcodeRaw)}</span>` : '<span><strong>OCR ID:</strong> —</span>'}
+          ${state.lastScanTrace.titleRaw ? `<span><strong>OCR Titolo:</strong> ${escapeHtml(state.lastScanTrace.titleRaw)}</span>` : '<span><strong>OCR Titolo:</strong> —</span>'}
+        </div>
+      `
+      : '';
     host.innerHTML = `
       <div class="empty-state" style="padding: 26px 16px;">
         <div style="font-size:1.7rem;">🃏</div>
         <h3>Pronto a riconoscere la tua carta</h3>
-        <p>Inquadra una carta nel mirino 59:86 e premi <strong>Scansiona Carta</strong>, oppure carica una foto. Blocca un'espansione sopra per il riconoscimento visivo istantaneo anche sulle Foil!</p>
+        <p>Tieni il telefono a <strong>~20 cm</strong> per una messa a fuoco nitida sul codice carta, oppure usa <strong>📸 Scatta Foto</strong> (usa la macro nativa dell'iPhone!).</p>
+        ${emptyTraceHtml}
       </div>
     `;
     return;
@@ -1825,7 +2447,10 @@ export function initScannerView(containerEl) {
             <!-- Floating Top HUD -->
             <div class="scanner-hud-top">
               <span class="scanner-hud-pill" id="scanner-live-badge">○ IN ATTESA</span>
-              <button type="button" class="btn btn-sm btn-outline" id="btn-toggle-torch" hidden>🔦 Flash</button>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button type="button" class="btn btn-sm btn-outline" id="btn-cycle-zoom" hidden>🔍 1.6x</button>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-toggle-torch" hidden>🔦 Flash</button>
+              </div>
             </div>
 
             <!-- 59:86 Yu-Gi-Oh! Card Alignment Overlay -->
@@ -1934,6 +2559,7 @@ export function initScannerView(containerEl) {
     }
   });
   containerEl.querySelector('#btn-toggle-torch')?.addEventListener('click', toggleTorch);
+  containerEl.querySelector('#btn-cycle-zoom')?.addEventListener('click', cycleCameraZoom);
   containerEl.querySelector('#btn-toggle-autoscan')?.addEventListener('click', toggleAutoScan);
   containerEl.querySelector('#btn-scan-now')?.addEventListener('click', () => runHybridScan({ isAuto: false }));
 

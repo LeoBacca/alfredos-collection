@@ -1844,10 +1844,10 @@ textarea.input {
   background: rgba(16, 185, 129, 0.09);
 }
 
-.roi-title    { left: 6%;  top: 5%;  width: 76%; height: 9%; }
-.roi-artwork  { left: 12%; top: 18%; width: 76%; height: 44%; border-style: solid; border-color: rgba(56, 189, 248, 0.35); background: transparent; }
-.roi-setcode  { left: 52%; top: 61%; width: 41%; height: 8%; border-color: rgba(52, 211, 153, 0.65); }
-.roi-passcode { left: 4%;  top: 91%; width: 38%; height: 7%; }
+.roi-title    { left: 5.5%; top: 4.8%;  width: 75.5%; height: 7.6%; }
+.roi-artwork  { left: 11.8%; top: 18.2%; width: 76.4%; height: 52.0%; border-style: solid; border-color: rgba(56, 189, 248, 0.35); background: transparent; }
+.roi-setcode  { left: 54%;  top: 71.0%; width: 37.5%; height: 3.8%; border-color: rgba(52, 211, 153, 0.75); }
+.roi-passcode { left: 2.4%; top: 94.6%; width: 36.5%; height: 4.4%; }
 
 /* Animated Laser Sweep */
 .scanner-laser {

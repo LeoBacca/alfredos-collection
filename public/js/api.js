@@ -415,7 +415,7 @@ async function directSearchFallback(filters) {
   if (filters.q) {
     const norm = normalizeSetCode(filters.q.trim());
     if (norm && !norm.isPrefixOnly) {
-      const byCode = await api.lookupByCodeOrPasscode(filters.q.trim());
+      const byCode = await api.lookupByCodeOrPasscode(filters.q.trim(), { skipSearchFallback: true });
       if (byCode.length > 0) return byCode;
     }
   }
@@ -656,7 +656,7 @@ export const api = {
     };
   },
 
-  async lookupByCodeOrPasscode(query) {
+  async lookupByCodeOrPasscode(query, { skipSearchFallback = false } = {}) {
     const clean = String(query || '').trim();
     if (!clean) return [];
 
@@ -683,15 +683,15 @@ export const api = {
 
     const norm = normalizeSetCode(clean);
     if (norm && !norm.isPrefixOnly) {
-      // Resolve via cached sets directly
+      // Resolve via cached sets directly (check all sets sharing that set_code prefix, e.g. CT10 Wave 1 & Wave 2)
       try {
         const sets = await this.getSets();
-        const matchSet = sets.find(
+        const matchingSets = sets.filter(
           (s) =>
             String(s.set_code || '').toUpperCase() === norm.mappedPrefix ||
             String(s.set_code || '').toUpperCase() === norm.prefix
         );
-        if (matchSet) {
+        for (const matchSet of matchingSets.slice(0, 4)) {
           const setCards = await this.getSetCards(matchSet.set_name);
           const hits = setCards.filter((c) =>
             (c.card_sets || []).some((cs) => matchSetCodes(cs.set_code, clean))
@@ -701,8 +701,10 @@ export const api = {
       } catch {
         // Ignore and fall back to name search
       }
+      if (skipSearchFallback) return [];
     }
 
+    if (skipSearchFallback) return [];
     const { data } = await this.searchCards({ q: clean, limit: 20 });
     return prioritizeLookupMatches(data, clean);
   },
