@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="60%">
+      <stop offset="0%" stop-color="#25293e"/>
+      <stop offset="55%" stop-color="#111521"/>
+      <stop offset="100%" stop-color="#090b10"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#fce088"/>
+      <stop offset="48%" stop-color="#e6b84c"/>
+      <stop offset="100%" stop-color="#b47e26"/>
+    </linearGradient>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1b2033"/>
+      <stop offset="100%" stop-color="#0e111c"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="104" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="214" fill="none" stroke="#e6b84c" stroke-opacity="0.16" stroke-width="3"/>
+  <polygon points="256,72 415,164 415,348 256,440 97,348 97,164" fill="#0d101a" fill-opacity="0.65" stroke="url(#gold)" stroke-width="14" stroke-linejoin="round"/>
+  <polygon points="256,92 398,174 398,338 256,420 114,338 114,174" fill="none" stroke="#f5d06f" stroke-opacity="0.38" stroke-width="3"/>
+  <rect x="169" y="130" width="174" height="252" rx="12" fill="url(#cardBg)" stroke="url(#gold)" stroke-width="9"/>
+  <rect x="191" y="176" width="130" height="122" rx="6" fill="#171929" stroke="#e6b84c" stroke-opacity="0.8" stroke-width="4"/>
+  <rect x="191" y="310" width="130" height="48" rx="5" fill="#0e111b" stroke="#d6a842" stroke-opacity="0.55" stroke-width="3"/>
+  <rect x="212" y="324" width="88" height="6" rx="3" fill="#e6b84c" fill-opacity="0.78"/>
+  <rect x="228" y="339" width="56" height="5" rx="2.5" fill="#e6b84c" fill-opacity="0.48"/>
+  <polygon points="206,197 306,197 256,282" fill="url(#gold)" fill-opacity="0.88" stroke="#fce088" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M225,226 Q256,204 287,226 Q256,248 225,226 Z" fill="#0a0c14" stroke="#fce088" stroke-width="4"/>
+  <circle cx="256" cy="226" r="10" fill="#ffda66"/>
+  <ellipse cx="256" cy="226" rx="3.5" ry="7.5" fill="#0a0c14"/>
+  <line x1="256" y1="240" x2="256" y2="266" stroke="#fce088" stroke-width="4.5" stroke-linecap="round"/>
+  <line x1="256" y1="250" x2="268" y2="258" stroke="#fce088" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="256" cy="72" r="9" fill="#ffe898"/>
+  <circle cx="256" cy="440" r="6.5" fill="#e6b84c"/>
+</svg>
