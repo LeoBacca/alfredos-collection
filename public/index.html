@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#090b10">
+  <meta name="format-detection" content="telephone=no">
+
+  <!-- iOS Safari Standalone PWA -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="YGO Vault">
+
+  <title>Alfredo's Collection — Yu-Gi-Oh! Millennium Vault</title>
+  <meta name="description" content="Tracker collezione Yu-Gi-Oh! mobile-first PWA con completamento espansioni, ricerca avanzata e scanner fotocamera ibrido.">
+
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png">
+  <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg">
+
+  <!-- Collector Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar (>= 960px) -->
+    <aside class="desktop-sidebar" aria-label="Navigazione principale">
+      <div class="sidebar-brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M18 3L33 30H3L18 3Z" stroke="url(#vaultGold)" stroke-width="2.2" fill="rgba(230,184,76,0.12)"/>
+            <path d="M18 11C13.5 11 10 15.8 10 18.5C10 21.2 13.5 25 18 25C22.5 25 26 21.2 26 18.5C26 15.8 22.5 11 18 11Z" stroke="#f7d774" stroke-width="1.6"/>
+            <circle cx="18" cy="18.5" r="2.7" fill="#f7d774"/>
+            <defs>
+              <linearGradient id="vaultGold" x1="3" y1="3" x2="33" y2="30" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#f7d774"/>
+                <stop offset="1" stop-color="#c69228"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title">Alfredo's Collection</div>
+          <div class="brand-subtitle">Millennium Vault</div>
+        </div>
+      </div>
+
+      <!-- Live Portfolio Snapshot -->
+      <div class="sidebar-vault-summary" aria-label="Riepilogo collezione">
+        <div class="vault-kpi-row">
+          <div class="vault-kpi">
+            <span class="vault-kpi-label">Carte Possedute</span>
+            <strong class="vault-kpi-value" id="sidebar-stat-cards">0</strong>
+            <span class="vault-kpi-sub" id="sidebar-stat-unique">0 uniche</span>
+          </div>
+          <div class="vault-kpi vault-kpi-right">
+            <span class="vault-kpi-label">Valore Stimato</span>
+            <strong class="vault-kpi-value text-gold" id="sidebar-stat-value">0,00 €</strong>
+            <span class="vault-kpi-sub" id="sidebar-stat-sets">0 espansioni</span>
+          </div>
+        </div>
+        <div class="sync-pill" id="sidebar-sync-status" data-state="synced">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span class="sync-label">Sincronizzato</span>
+        </div>
+      </div>
+
+      <!-- Desktop Navigation -->
+      <nav class="sidebar-nav" aria-label="Sezioni">
+        <button type="button" class="nav-item active" data-nav-tab="expansions" aria-current="page">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="4" width="7" height="7" rx="1.5"/>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+            </svg>
+          </span>
+          <span class="nav-text">Espansioni</span>
+        </button>
+
+        <button type="button" class="nav-item" data-nav-tab="search">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="M20 20l-3.8-3.8"/>
+              <path d="M8 11h6"/>
+              <path d="M11 8v6"/>
+            </svg>
+          </span>
+          <span class="nav-text">Ricerca Avanzata</span>
+        </button>
+
+        <button type="button" class="nav-item nav-item-scanner" data-nav-tab="scanner">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7V5a2 2 0 0 1 2-2h2"/>
+              <path d="M16 3h2a2 2 0 0 1 2 2v2"/>
+              <path d="M20 17v2a2 2 0 0 1-2 2h-2"/>
+              <path d="M8 21H6a2 2 0 0 1-2-2v-2"/>
+              <circle cx="12" cy="12" r="3.2"/>
+              <path d="M7 12h1.5M15.5 12H17"/>
+            </svg>
+          </span>
+          <span class="nav-text">Scanner Fotocamera</span>
+          <span class="nav-badge-gold">LIVE</span>
+        </button>
+
+        <button type="button" class="nav-item" data-nav-tab="collection">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+              <path d="M9 7h7"/>
+              <path d="M9 11h5"/>
+            </svg>
+          </span>
+          <span class="nav-text">La Mia Collezione</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-footer-tag">PWA Offline-Ready · Cardmarket EUR</div>
+      </div>
+    </aside>
+
+    <!-- Mobile Top Bar (< 960px) -->
+    <header class="mobile-topbar">
+      <div class="mobile-topbar-inner">
+        <div class="mobile-brand">
+          <div class="brand-emblem brand-emblem-sm" aria-hidden="true">
+            <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M18 3L33 30H3L18 3Z" stroke="#f7d774" stroke-width="2.4" fill="rgba(230,184,76,0.14)"/>
+              <circle cx="18" cy="18.5" r="3" fill="#f7d774"/>
+            </svg>
+          </div>
+          <div class="mobile-brand-text">
+            <span class="mobile-brand-name">Alfredo's Vault</span>
+          </div>
+        </div>
+
+        <div class="mobile-topbar-meta">
+          <div class="mobile-stats-pill" aria-label="Totale collezione">
+            <span class="mobile-stat-count"><strong id="mobile-stat-cards">0</strong> carte</span>
+            <span class="mobile-stat-sep" aria-hidden="true">·</span>
+            <span class="mobile-stat-val text-gold" id="mobile-stat-value">0,00 €</span>
+          </div>
+          <div class="sync-pill sync-pill-compact" id="mobile-sync-status" data-state="synced" title="Stato sincronizzazione">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span class="sync-label sr-only">Sincronizzato</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main View Container -->
+    <main class="app-main" id="app-main">
+      <section id="view-expansions" class="view-section active" data-view="expansions" aria-label="Espansioni"></section>
+      <section id="view-search" class="view-section" data-view="search" aria-label="Ricerca Avanzata" hidden></section>
+      <section id="view-scanner" class="view-section" data-view="scanner" aria-label="Scanner Fotocamera" hidden></section>
+      <section id="view-collection" class="view-section" data-view="collection" aria-label="La Mia Collezione" hidden></section>
+    </main>
+
+    <!-- iOS-Style Mobile Bottom Tab Bar (< 960px) -->
+    <nav class="mobile-tabbar" aria-label="Navigazione mobile">
+      <button type="button" class="tabbar-btn active" data-nav-tab="expansions" aria-current="page">
+        <span class="tabbar-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="4" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+        </span>
+        <span class="tabbar-label">Espansioni</span>
+      </button>
+
+      <button type="button" class="tabbar-btn" data-nav-tab="search">
+        <span class="tabbar-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="M20 20l-3.8-3.8"/>
+          </svg>
+        </span>
+        <span class="tabbar-label">Ricerca</span>
+      </button>
+
+      <button type="button" class="tabbar-btn tabbar-btn-scanner" data-nav-tab="scanner">
+        <span class="tabbar-scanner-orb" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7V5a2 2 0 0 1 2-2h2"/>
+            <path d="M16 3h2a2 2 0 0 1 2 2v2"/>
+            <path d="M20 17v2a2 2 0 0 1-2 2h-2"/>
+            <path d="M8 21H6a2 2 0 0 1-2-2v-2"/>
+            <circle cx="12" cy="12" r="3.2"/>
+          </svg>
+        </span>
+        <span class="tabbar-label">Scanner</span>
+      </button>
+
+      <button type="button" class="tabbar-btn" data-nav-tab="collection">
+        <span class="tabbar-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          </svg>
+        </span>
+        <span class="tabbar-label">Collezione</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Global Card Details Modal Mount -->
+  <div id="card-modal-root"></div>
+
+  <!-- Global Toast Container -->
+  <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
