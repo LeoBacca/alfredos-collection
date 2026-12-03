@@ -1,0 +1,14 @@
+{
+  "name": "alfredos-ygo-collection",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Alfredo's Collection - Yu-Gi-Oh! Collection & Expansion Tracker PWA (iPhone & PC)",
+  "scripts": {
+    "start": "node server.mjs",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
