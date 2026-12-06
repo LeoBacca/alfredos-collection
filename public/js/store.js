@@ -19,6 +19,81 @@ const DB_VERSION = 1;
 const STORE_ENTRIES = 'entries';
 const STORE_META = 'meta';
 const LOCAL_STORAGE_FALLBACK_KEY = 'alfredo_ygo_vault_v1_fallback';
+const PROFILE_STORAGE_KEY = 'alfredo_ygo_profile_v1';
+
+const DEFAULT_PROFILE = Object.freeze({
+  ownerName: 'Alfredo',
+  onboardingDone: false,
+  collectionGoal: 'unique', // 'unique' | 'master' | 'playset'
+  defaultLanguage: 'IT',
+  defaultEdition: '1st',
+  defaultCondition: 'NM',
+  folders: [], // Array<{ setName, setCode, tcgDate, numOfCards, setImage, addedAt }>
+  updatedAt: 0,
+});
+
+function normalizeFolder(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const setName = String(raw.setName || raw.set_name || '').trim();
+  if (!setName) return null;
+  return {
+    setName,
+    setCode: String(raw.setCode || raw.set_code || '').trim(),
+    tcgDate: String(raw.tcgDate || raw.tcg_date || '').trim(),
+    numOfCards: Number(raw.numOfCards ?? raw.num_of_cards ?? 0) || 0,
+    setImage: String(raw.setImage || raw.set_image || '').trim(),
+    addedAt: Number(raw.addedAt) || Date.now(),
+  };
+}
+
+function normalizeProfile(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const seen = new Set();
+  const folders = [];
+  for (const item of Array.isArray(src.folders) ? src.folders : []) {
+    const f = normalizeFolder(item);
+    if (!f) continue;
+    const key = f.setName.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    folders.push(f);
+  }
+  const goal = ['unique', 'master', 'playset'].includes(src.collectionGoal)
+    ? src.collectionGoal
+    : 'unique';
+  return {
+    ownerName: String(src.ownerName || 'Alfredo').trim() || 'Alfredo',
+    onboardingDone: Boolean(src.onboardingDone),
+    collectionGoal: goal,
+    defaultLanguage: String(src.defaultLanguage || 'IT').trim() || 'IT',
+    defaultEdition: String(src.defaultEdition || '1st').trim() || '1st',
+    defaultCondition: String(src.defaultCondition || 'NM').trim() || 'NM',
+    folders,
+    updatedAt: Number(src.updatedAt) || 0,
+  };
+}
+
+function loadProfileFromLocalStorage() {
+  try {
+    if (typeof localStorage === 'undefined') return normalizeProfile(DEFAULT_PROFILE);
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return normalizeProfile(DEFAULT_PROFILE);
+    return normalizeProfile(JSON.parse(raw));
+  } catch {
+    return normalizeProfile(DEFAULT_PROFILE);
+  }
+}
+
+function saveProfileToLocalStorage(prof) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(prof));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+let profileState = loadProfileFromLocalStorage();
 
 let dbInstance = null;
 let initPromise = null;
@@ -195,6 +270,10 @@ async function persistEntryToIdb(entry, removedKey = null) {
       updatedAt: localUpdatedAt,
       deletedKeys,
     });
+    mStore.put({
+      id: 'alfredo_profile',
+      ...profileState,
+    });
 
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
@@ -222,6 +301,10 @@ async function persistAllToIdb() {
       updatedAt: localUpdatedAt,
       deletedKeys,
     });
+    mStore.put({
+      id: 'alfredo_profile',
+      ...profileState,
+    });
 
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
@@ -239,6 +322,13 @@ function emitCollectionUpdated() {
     entriesCount: entriesMap.size,
     totalCopies,
     updatedAt: localUpdatedAt,
+  });
+}
+
+function emitFoldersUpdated() {
+  vaultBus.emit(VAULT_EVENTS.FOLDERS_UPDATED, {
+    profile: { ...profileState, folders: [...profileState.folders] },
+    foldersCount: profileState.folders.length,
   });
 }
 
@@ -420,10 +510,16 @@ export const store = {
 
       if (dbInstance) {
         try {
-          const [storedEntries, syncMeta] = await Promise.all([
+          const [storedEntries, syncMeta, storedProfile] = await Promise.all([
             idbGetAll(dbInstance, STORE_ENTRIES),
             idbGet(dbInstance, STORE_META, 'sync_state'),
+            idbGet(dbInstance, STORE_META, 'alfredo_profile'),
           ]);
+
+          if (storedProfile && (Number(storedProfile.updatedAt) || 0) >= (profileState.updatedAt || 0)) {
+            profileState = normalizeProfile(storedProfile);
+            saveProfileToLocalStorage(profileState);
+          }
 
           for (const raw of storedEntries) {
             const norm = normalizeEntry(raw, raw?.key);
@@ -529,20 +625,31 @@ export const store = {
     card,
     setEntry = null,
     quantityDelta = 1,
-    condition = 'NM',
-    edition = '1st',
-    language = 'IT',
+    condition = null,
+    edition = null,
+    language = null,
     notes = '',
   }) {
     if (!card) return null;
     const cardId = Number(card.id ?? card.cardId);
     if (!Number.isFinite(cardId) || cardId <= 0) return null;
 
+    const effCondition = condition || profileState.defaultCondition || 'NM';
+    const effEdition = edition || profileState.defaultEdition || '1st';
+    const effLanguage = language || profileState.defaultLanguage || 'IT';
+
     const effectiveSetEntry = setEntry || card.setEntry || card.card_sets?.[0] || null;
     const setCode = effectiveSetEntry?.set_code || card.setCode || 'ANY';
     const rarity = effectiveSetEntry?.set_rarity || card.rarity || 'Common';
 
-    const key = buildVariantKey({ cardId, setCode, rarity, edition, condition, language });
+    const key = buildVariantKey({
+      cardId,
+      setCode,
+      rarity,
+      edition: effEdition,
+      condition: effCondition,
+      language: effLanguage,
+    });
     const existing = entriesMap.get(key);
     const nextQty = Math.max(0, (existing?.quantity || 0) + Number(quantityDelta || 0));
 
@@ -550,9 +657,9 @@ export const store = {
       card,
       setEntry: effectiveSetEntry,
       quantity: nextQty,
-      condition,
-      edition,
-      language,
+      condition: effCondition,
+      edition: effEdition,
+      language: effLanguage,
       notes: notes !== '' ? notes : (existing?.notes || ''),
     });
   },
@@ -810,9 +917,10 @@ export const store = {
   exportBackupJSON() {
     const payload = {
       app: "Alfredo's Collection — Yu-Gi-Oh! Vault",
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       updatedAt: localUpdatedAt || Date.now(),
+      profile: profileState,
       entries: Object.fromEntries(entriesMap),
     };
     return JSON.stringify(payload, null, 2);
@@ -840,6 +948,31 @@ export const store = {
     if (!merge) {
       entriesMap.clear();
       deletedKeys = {};
+    }
+
+    if (parsed && parsed.profile && typeof parsed.profile === 'object') {
+      const incomingProf = normalizeProfile(parsed.profile);
+      if (!merge) {
+        profileState = { ...incomingProf, onboardingDone: true, updatedAt: Date.now() };
+      } else {
+        const mergedFolders = [...profileState.folders];
+        const existingSet = new Set(mergedFolders.map((f) => f.setName.toLowerCase()));
+        for (const f of incomingProf.folders) {
+          if (!existingSet.has(f.setName.toLowerCase())) {
+            existingSet.add(f.setName.toLowerCase());
+            mergedFolders.push(f);
+          }
+        }
+        profileState = {
+          ...profileState,
+          ...incomingProf,
+          onboardingDone: true,
+          folders: mergedFolders,
+          updatedAt: Date.now(),
+        };
+      }
+      saveProfileToLocalStorage(profileState);
+      emitFoldersUpdated();
     }
 
     let importedCount = 0;
@@ -928,5 +1061,322 @@ export const store = {
     await persistAllToIdb();
     emitCollectionUpdated();
     await pushCollectionToServer();
+  },
+
+  // --- Alfredo's Profile & Set Folders ("Cartelle Set") API ---
+
+  getProfile() {
+    return {
+      ...profileState,
+      folders: profileState.folders.map((f) => ({ ...f })),
+    };
+  },
+
+  isOnboardingDone() {
+    return Boolean(profileState.onboardingDone);
+  },
+
+  getFolders() {
+    return profileState.folders.map((f) => ({ ...f }));
+  },
+
+  hasFolder(setName) {
+    const target = String(setName || '').trim().toLowerCase();
+    if (!target) return false;
+    return profileState.folders.some((f) => f.setName.toLowerCase() === target);
+  },
+
+  async updatePreferences(partial = {}) {
+    profileState = normalizeProfile({
+      ...profileState,
+      ...partial,
+      folders: partial.folders !== undefined ? partial.folders : profileState.folders,
+      updatedAt: Date.now(),
+    });
+    saveProfileToLocalStorage(profileState);
+    await persistAllToIdb();
+    emitFoldersUpdated();
+    return this.getProfile();
+  },
+
+  async completeOnboarding({
+    ownerName = 'Alfredo',
+    collectionGoal = 'unique',
+    defaultLanguage = 'IT',
+    defaultEdition = '1st',
+    defaultCondition = 'NM',
+    folders = [],
+  } = {}) {
+    profileState = normalizeProfile({
+      ownerName,
+      onboardingDone: true,
+      collectionGoal,
+      defaultLanguage,
+      defaultEdition,
+      defaultCondition,
+      folders,
+      updatedAt: Date.now(),
+    });
+    saveProfileToLocalStorage(profileState);
+    await persistAllToIdb();
+    emitFoldersUpdated();
+    return this.getProfile();
+  },
+
+  async addFolder(setObj) {
+    const norm = normalizeFolder(setObj);
+    if (!norm) return false;
+    if (this.hasFolder(norm.setName)) return false;
+    profileState = normalizeProfile({
+      ...profileState,
+      onboardingDone: true,
+      folders: [...profileState.folders, norm],
+      updatedAt: Date.now(),
+    });
+    saveProfileToLocalStorage(profileState);
+    await persistAllToIdb();
+    emitFoldersUpdated();
+    return true;
+  },
+
+  async removeFolder(setName) {
+    const target = String(setName || '').trim().toLowerCase();
+    if (!target) return false;
+    const next = profileState.folders.filter((f) => f.setName.toLowerCase() !== target);
+    if (next.length === profileState.folders.length) return false;
+    profileState = normalizeProfile({
+      ...profileState,
+      folders: next,
+      updatedAt: Date.now(),
+    });
+    saveProfileToLocalStorage(profileState);
+    await persistAllToIdb();
+    emitFoldersUpdated();
+    return true;
+  },
+
+  /**
+   * 2-Second Folder Check Engine!
+   * Given any card object, instantly checks ALL of Alfredo's active Set Folders
+   * to tell whether the card belongs to any of his folders and whether he ALREADY HAS IT or IS MISSING IT!
+   */
+  getCardFolderStatus(card) {
+    const cardId = Number(card?.id ?? card?.cardId ?? 0);
+    const totalOwnedAnywhere = cardId > 0 ? this.getCardTotalQty(cardId) : 0;
+    const folders = profileState.folders;
+    const goal = profileState.collectionGoal || 'unique';
+
+    if (!card || folders.length === 0) {
+      return {
+        totalOwnedAnywhere,
+        inFolders: [],
+        missingFoldersCount: 0,
+        ownedFoldersCount: 0,
+      };
+    }
+
+    const cardSets = Array.isArray(card.card_sets)
+      ? card.card_sets
+      : (card.setEntry ? [card.setEntry] : []);
+
+    const inFolders = [];
+    let missingFoldersCount = 0;
+    let ownedFoldersCount = 0;
+
+    for (const folder of folders) {
+      const printsInFolder = cardSets.filter((s) => sameSetName(s.set_name, folder.setName));
+      // Also check if user already recorded this card under this folder even if card.card_sets wasn't hydrated
+      const ownedQty = cardId > 0 ? this.getSetCardQty(folder.setName, cardId) : 0;
+
+      if (printsInFolder.length === 0 && ownedQty === 0) continue;
+
+      const primaryPrint = printsInFolder[0] || {
+        set_name: folder.setName,
+        set_code: folder.setCode || '',
+        set_rarity: 'Common',
+        set_price: '0',
+      };
+
+      const targetQty = goal === 'playset'
+        ? 3
+        : (goal === 'master' ? Math.max(1, printsInFolder.length) : 1);
+
+      const isMissing = ownedQty === 0;
+      if (isMissing) missingFoldersCount++;
+      else ownedFoldersCount++;
+
+      inFolders.push({
+        setName: folder.setName,
+        setCode: folder.setCode || '',
+        cardSetCode: primaryPrint.set_code || folder.setCode || '',
+        printsInFolder,
+        primaryPrint,
+        ownedQty,
+        targetQty,
+        isMissing,
+        isComplete: ownedQty >= targetQty,
+      });
+    }
+
+    return {
+      totalOwnedAnywhere,
+      inFolders,
+      missingFoldersCount,
+      ownedFoldersCount,
+    };
+  },
+
+  /**
+   * Returns sets inferred from cards Alfredo ALREADY has in local storage
+   * so the onboarding interview preserves & pre-selects them without ever losing data!
+   */
+  getExistingCardSetSummaries() {
+    const map = new Map();
+    for (const entry of entriesMap.values()) {
+      const name = String(entry.setName || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        const prefix = String(entry.setCode || '').split('-')[0] || '';
+        map.set(key, { setName: name, setCode: prefix, count: 0 });
+      }
+      map.get(key).count += Number(entry.quantity || 0);
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  },
+
+  /**
+   * Cloud Sync Snapshot & Bidirectional Timestamp Merge (Phone <-> PC)
+   * Merges both cards (entries + deleted tombstones) AND Alfredo's folders/profile
+   * without ever losing newer edits from either device!
+   */
+  getCloudSnapshot() {
+    return {
+      version: 2,
+      updatedAt: Math.max(localUpdatedAt || 0, profileState.updatedAt || 0, Date.now()),
+      profile: this.getProfile(),
+      entries: Object.fromEntries(entriesMap),
+      deletedKeys: { ...deletedKeys },
+    };
+  },
+
+  async mergeCloudSnapshot(remotePayload) {
+    if (!remotePayload || typeof remotePayload !== 'object') {
+      return { localChanged: false, shouldPushBack: entriesMap.size > 0 || profileState.folders.length > 0 };
+    }
+
+    const remoteEntriesObj =
+      remotePayload.entries && typeof remotePayload.entries === 'object' ? remotePayload.entries : {};
+    const remoteDeleted =
+      remotePayload.deletedKeys && typeof remotePayload.deletedKeys === 'object'
+        ? remotePayload.deletedKeys
+        : {};
+
+    let localChanged = false;
+    let shouldPushBack = false;
+
+    // 1. Merge entries with timestamp + tombstone resolution
+    for (const [key, raw] of Object.entries(remoteEntriesObj)) {
+      const norm = normalizeEntry(raw, key);
+      if (!norm) continue;
+      const localEntry = entriesMap.get(norm.key);
+      const localDelAt = Number(deletedKeys[norm.key] || 0);
+
+      if (!localEntry) {
+        if (localDelAt > norm.updatedAt) {
+          shouldPushBack = true;
+        } else {
+          entriesMap.set(norm.key, norm);
+          delete deletedKeys[norm.key];
+          localChanged = true;
+        }
+      } else if (norm.updatedAt > localEntry.updatedAt) {
+        entriesMap.set(norm.key, norm);
+        localChanged = true;
+      } else if (localEntry.updatedAt > norm.updatedAt) {
+        shouldPushBack = true;
+      }
+    }
+
+    // 2. Apply remote tombstones newer than local entries, and mark local-only entries to push back
+    for (const [key, localEntry] of Array.from(entriesMap.entries())) {
+      const remoteDelAt = Number(remoteDeleted[key] || 0);
+      if (remoteDelAt > localEntry.updatedAt) {
+        entriesMap.delete(key);
+        deletedKeys[key] = remoteDelAt;
+        localChanged = true;
+      } else if (!Object.prototype.hasOwnProperty.call(remoteEntriesObj, key)) {
+        shouldPushBack = true;
+      }
+    }
+
+    // 3. Merge Alfredo's profile & Set Folders (union folders + keep newest preferences)
+    if (remotePayload.profile && typeof remotePayload.profile === 'object') {
+      const remoteProf = normalizeProfile(remotePayload.profile);
+      const localFoldersByKey = new Map(profileState.folders.map((f) => [f.setName.toLowerCase(), f]));
+      let foldersChanged = false;
+
+      for (const rf of remoteProf.folders) {
+        const k = rf.setName.toLowerCase();
+        if (!localFoldersByKey.has(k)) {
+          localFoldersByKey.set(k, rf);
+          foldersChanged = true;
+        }
+      }
+      if (remoteProf.folders.length < localFoldersByKey.size) {
+        shouldPushBack = true;
+      }
+
+      const remoteNewer = (remoteProf.updatedAt || 0) > (profileState.updatedAt || 0);
+      if (remoteNewer || foldersChanged || (remoteProf.onboardingDone && !profileState.onboardingDone)) {
+        const base = remoteNewer ? remoteProf : profileState;
+        profileState = normalizeProfile({
+          ...base,
+          onboardingDone: Boolean(profileState.onboardingDone || remoteProf.onboardingDone),
+          folders: Array.from(localFoldersByKey.values()),
+          updatedAt: Math.max(profileState.updatedAt || 0, remoteProf.updatedAt || 0, Date.now()),
+        });
+        saveProfileToLocalStorage(profileState);
+        localChanged = true;
+        emitFoldersUpdated();
+      } else if ((profileState.updatedAt || 0) > (remoteProf.updatedAt || 0)) {
+        shouldPushBack = true;
+      }
+    } else if (profileState.folders.length > 0 || profileState.onboardingDone) {
+      shouldPushBack = true;
+    }
+
+    if (localChanged) {
+      localUpdatedAt = Math.max(localUpdatedAt, Number(remotePayload.updatedAt) || Date.now());
+      await persistAllToIdb();
+      emitCollectionUpdated();
+    }
+
+    return { localChanged, shouldPushBack };
+  },
+
+  /**
+   * Completely resets the Vault (clears cards + folders + onboardingDone = false)
+   * and triggers the Welcome Interview for Alfredo!
+   */
+  async resetVaultForAlfredo() {
+    const now = Date.now();
+    for (const key of entriesMap.keys()) {
+      deletedKeys[key] = now;
+    }
+    entriesMap.clear();
+    localUpdatedAt = now;
+    profileState = normalizeProfile({
+      ...DEFAULT_PROFILE,
+      onboardingDone: false,
+      folders: [],
+      updatedAt: now,
+    });
+    saveProfileToLocalStorage(profileState);
+    await persistAllToIdb();
+    emitCollectionUpdated();
+    emitFoldersUpdated();
+    await pushCollectionToServer();
+    vaultBus.emit(VAULT_EVENTS.START_ONBOARDING, { isReset: true });
   },
 };

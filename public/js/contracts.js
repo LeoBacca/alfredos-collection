@@ -10,6 +10,9 @@ export const VAULT_EVENTS = Object.freeze({
   NAVIGATE: 'vault:navigate',
   TOAST: 'vault:toast',
   OPEN_EXPANSION: 'vault:open-expansion',
+  FOLDERS_UPDATED: 'vault:folders-updated',
+  START_ONBOARDING: 'vault:start-onboarding',
+  CLOUD_AUTH_CHANGED: 'vault:cloud-auth-changed',
 });
 
 class VaultEventBus extends EventTarget {
