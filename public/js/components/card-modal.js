@@ -53,6 +53,7 @@ let copyOpts = {
 let printFilterQuery = '';
 let editingVariantIdx = null;
 let renderedVariants = [];
+let renderedFolderStatuses = [];
 let artZoomed = false;
 let enrichSeq = 0;
 let busUnsubs = [];
@@ -473,8 +474,94 @@ function injectStylesOnce() {
       border-color: var(--gold, #d4af37);
       background: linear-gradient(135deg, rgba(212, 175, 55, 0.12), rgba(28, 34, 51, 0.95));
     }
+    .cm-print-row.is-in-folder {
+      border-color: rgba(230, 184, 76, 0.55);
+      background: linear-gradient(135deg, rgba(230, 184, 76, 0.11), rgba(28, 34, 51, 0.96));
+    }
     .cm-print-row.is-owned-print {
       border-color: rgba(16, 185, 129, 0.38);
+    }
+    .cm-folders-box {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 13px 14px;
+      border-radius: var(--radius-md, 12px);
+      background: linear-gradient(145deg, rgba(230, 184, 76, 0.11), rgba(20, 26, 40, 0.96));
+      border: 1px solid rgba(230, 184, 76, 0.42);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    }
+    .cm-folders-box-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .cm-folders-box-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--gold-bright, #f7d774);
+    }
+    .cm-folders-box-count {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-secondary, #a2b1c7);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .cm-folders-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .cm-folder-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 11px;
+      border-radius: 10px;
+      background: rgba(10, 14, 24, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .cm-folder-row.is-missing-folder {
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+    .cm-folder-row.is-owned-folder {
+      border-color: rgba(16, 185, 129, 0.42);
+    }
+    .cm-folder-row-info {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+      flex: 1 1 190px;
+    }
+    .cm-folder-name-btn {
+      background: none;
+      border: 0;
+      padding: 0;
+      text-align: left;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-primary, #f3f5fa);
+      cursor: pointer;
+    }
+    .cm-folder-name-btn:hover {
+      color: var(--gold-bright, #f7d774);
+      text-decoration: underline;
+    }
+    .cm-folder-row-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .cm-folder-add-btn {
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .cm-print-top {
       display: flex;
@@ -687,16 +774,63 @@ function getSortedPrintings(card) {
   return filtered
     .map((s, originalIdx) => {
       const preferred = isPrintingPreferred(s);
+      const inFolder = Boolean(store.hasFolder?.(s.set_name));
       const ownedQty = store.getSetCardQty(s.set_name, card.id, s.set_code, s.set_rarity);
       const rInfo = getRarityInfo(s.set_rarity);
-      return { s, originalIdx, preferred, ownedQty, rInfo };
+      return { s, originalIdx, preferred, inFolder, ownedQty, rInfo };
     })
     .sort((a, b) => {
       if (a.preferred !== b.preferred) return a.preferred ? -1 : 1;
+      if (a.inFolder !== b.inFolder) return a.inFolder ? -1 : 1;
       if ((a.ownedQty > 0) !== (b.ownedQty > 0)) return a.ownedQty > 0 ? -1 : 1;
       if (b.rInfo.tier !== a.rInfo.tier) return b.rInfo.tier - a.rInfo.tier;
       return String(a.s.set_name || '').localeCompare(String(b.s.set_name || ''), 'it');
     });
+}
+
+function renderFoldersStatusBoxHtml(card) {
+  const status = store.getCardFolderStatus?.(card);
+  const inFolders = status?.inFolders || [];
+  renderedFolderStatuses = inFolders;
+
+  if (inFolders.length === 0) {
+    return `<div id="cm-folders-status-box" hidden></div>`;
+  }
+
+  return `
+    <section class="cm-folders-box" id="cm-folders-status-box" aria-label="Stato nelle Cartelle di Alfredo">
+      <div class="cm-folders-box-head">
+        <span class="cm-folders-box-title">📁 Stato nelle Cartelle di Alfredo</span>
+        <span class="cm-folders-box-count">${inFolders.length} ${inFolders.length === 1 ? 'cartella' : 'cartelle'}</span>
+      </div>
+      <div class="cm-folders-list">
+        ${inFolders
+          .map((f, idx) => {
+            const targetCode = f.cardSetCode || f.setCode || f.setName;
+            const badgeHtml = !f.isMissing
+              ? `<span class="folder-pill-owned">🟢 GIÀ PRESENTE (${f.ownedQty}x)</span>`
+              : `<span class="folder-pill-missing">🟡 TI MANCA IN QUESTA CARTELLA</span>`;
+            return `
+              <div class="cm-folder-row ${f.isMissing ? 'is-missing-folder' : 'is-owned-folder'}">
+                <div class="cm-folder-row-info">
+                  <button type="button" class="cm-folder-name-btn" data-jump-set="${escapeHtml(f.setName)}" title="Apri cartella ${escapeHtml(f.setName)}">
+                    ${escapeHtml(f.setName)}
+                  </button>
+                  <div class="cm-folder-row-badges">
+                    ${badgeHtml}
+                    ${f.cardSetCode ? `<span class="cm-set-code">${escapeHtml(f.cardSetCode)}</span>` : ''}
+                  </div>
+                </div>
+                <button type="button" class="btn ${f.isMissing ? 'btn-primary' : 'btn-outline'} btn-sm cm-folder-add-btn" data-folder-add-idx="${idx}">
+                  ＋1 Aggiungi a ${escapeHtml(targetCode)}
+                </button>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </section>
+  `;
 }
 
 async function copyTextToClipboard(text, successMsg) {
@@ -888,16 +1022,22 @@ function renderPrintingsListHtml(card) {
   return `
     <div class="cm-print-list">
       ${sorted
-        .map(({ s, originalIdx, preferred, ownedQty, rInfo }) => {
+        .map(({ s, originalIdx, preferred, inFolder, ownedQty, rInfo }) => {
           const printPrice = Number(s.set_price) > 0 ? Number(s.set_price) : getCardPriceEur(card, s);
+          const folderTag = inFolder
+            ? (ownedQty > 0
+                ? `<span class="folder-pill-owned">📁 In Cartella (${ownedQty}x)</span>`
+                : `<span class="folder-pill-missing">📁 Manca in Cartella</span>`)
+            : '';
           return `
-            <div class="cm-print-row${preferred ? ' is-preferred' : ''}${ownedQty > 0 ? ' is-owned-print' : ''}">
+            <div class="cm-print-row${preferred ? ' is-preferred' : ''}${inFolder ? ' is-in-folder' : ''}${ownedQty > 0 ? ' is-owned-print' : ''}">
               <div class="cm-print-top">
                 <div class="cm-print-info">
                   <div class="cm-print-badges">
                     ${s.set_code ? `<span class="cm-set-code">${escapeHtml(s.set_code)}</span>` : ''}
                     <span class="rarity-badge ${escapeHtml(rInfo.css)}">${escapeHtml(rInfo.label)}</span>
                     ${preferred ? `<span class="cm-preferred-tag">Selezionata</span>` : ''}
+                    ${folderTag}
                   </div>
                   <div class="cm-set-name">${escapeHtml(s.set_name || 'Espansione sconosciuta')}</div>
                 </div>
@@ -1003,6 +1143,8 @@ function renderModalContent({ animateIn = false } = {}) {
             </aside>
 
             <div class="cm-right-col">
+              ${renderFoldersStatusBoxHtml(card)}
+
               <div class="cm-meta-chips">
                 ${typeLabel ? `<span class="cm-meta-pill">${escapeHtml(typeLabel)}</span>` : ''}
                 ${
@@ -1106,6 +1248,10 @@ function updateDynamicSectionsInPlace() {
         ? `✓ Possiedi ${totalOwned} ${totalOwned === 1 ? 'copia' : 'copie'} in collezione`
         : 'Non ancora in collezione';
   }
+  const foldersBox = rootEl.querySelector('#cm-folders-status-box');
+  if (foldersBox) {
+    foldersBox.outerHTML = renderFoldersStatusBoxHtml(activeCard);
+  }
   const printContainer = rootEl.querySelector('#cm-printings-container');
   if (printContainer) {
     printContainer.innerHTML = renderPrintingsListHtml(activeCard);
@@ -1180,6 +1326,26 @@ function bindSwipeDownToClose() {
       sheet.style.transform = '';
     }
   });
+}
+
+async function handleFolderQuickAdd(folderIdx) {
+  if (!activeCard) return;
+  const folderEntry = renderedFolderStatuses[folderIdx];
+  if (!folderEntry) return;
+  try {
+    await store.adjustCard({
+      card: activeCard,
+      setEntry: folderEntry.primaryPrint,
+      quantityDelta: 1,
+      condition: copyOpts.condition,
+      edition: copyOpts.edition,
+      language: copyOpts.language,
+    });
+    const codeLabel = folderEntry.cardSetCode || folderEntry.setCode || folderEntry.setName;
+    showToast(`+1 ${getCardNameIt(activeCard)} aggiunta a ${codeLabel}!`, 'success', 2000);
+  } catch (err) {
+    showToast(err?.message || 'Errore aggiunta in cartella', 'error');
+  }
 }
 
 async function handlePrintingStepper(printingIdx, delta) {
@@ -1390,6 +1556,14 @@ function bindModalInteractiveHandlers() {
       return;
     }
 
+    // Direct +1 into one of Alfredo's Folders
+    const folderAddBtn = e.target.closest('button[data-folder-add-idx]');
+    if (folderAddBtn) {
+      const idx = Number(folderAddBtn.dataset.folderAddIdx);
+      handleFolderQuickAdd(idx);
+      return;
+    }
+
     // Printing +/- stepper
     const pBtn = e.target.closest('button[data-p-action]');
     if (pBtn) {
@@ -1438,6 +1612,12 @@ function openModal(detail = {}) {
     setCode: detail.preferredSetCode || null,
     rarity: detail.preferredRarity || null,
   };
+  const prof = store.getProfile?.();
+  if (prof) {
+    copyOpts.language = prof.defaultLanguage || copyOpts.language;
+    copyOpts.edition = prof.defaultEdition || copyOpts.edition;
+    copyOpts.condition = prof.defaultCondition || copyOpts.condition;
+  }
   printFilterQuery = '';
   editingVariantIdx = null;
   artZoomed = false;
@@ -1518,6 +1698,14 @@ export function initCardModal(modalRootEl) {
 
   busUnsubs.push(
     vaultBus.on(VAULT_EVENTS.COLLECTION_UPDATED, () => {
+      if (isOpen && activeCard) {
+        updateDynamicSectionsInPlace();
+      }
+    })
+  );
+
+  busUnsubs.push(
+    vaultBus.on(VAULT_EVENTS.FOLDERS_UPDATED, () => {
       if (isOpen && activeCard) {
         updateDynamicSectionsInPlace();
       }

@@ -1218,6 +1218,23 @@ function findPreferredPrintIndex(card, matchedSetCode = null) {
     if (setIdx >= 0) return setIdx;
   }
 
+  // Auto-select printing belonging to a Folder where Alfredo is MISSING this card!
+  const folderStatus = store.getCardFolderStatus?.(card);
+  if (folderStatus?.inFolders?.length > 0) {
+    const missingFolder = folderStatus.inFolders.find((f) => f.isMissing);
+    if (missingFolder) {
+      const targetLower = missingFolder.setName.toLowerCase();
+      const idx = prints.findIndex((p) => String(p.set_name || '').toLowerCase() === targetLower);
+      if (idx >= 0) return idx;
+    }
+    const firstFolder = folderStatus.inFolders[0];
+    if (firstFolder) {
+      const targetLower = firstFolder.setName.toLowerCase();
+      const idx = prints.findIndex((p) => String(p.set_name || '').toLowerCase() === targetLower);
+      if (idx >= 0) return idx;
+    }
+  }
+
   return 0;
 }
 
@@ -2121,24 +2138,55 @@ function populateSetDropdown(filterText = '') {
   if (!selectEl) return;
 
   const q = filterText.trim().toLowerCase();
-  const filtered = q
+  const folders = store.getFolders?.() || [];
+  const filteredFolders = q
+    ? folders.filter((f) =>
+        String(f.setName || '').toLowerCase().includes(q) ||
+        String(f.setCode || '').toLowerCase().includes(q)
+      )
+    : folders;
+
+  const folderNameSet = new Set(
+    filteredFolders.map((f) => String(f.setName || '').trim().toLowerCase())
+  );
+
+  const filteredSets = (q
     ? state.allSets.filter((s) =>
         String(s.set_name || '').toLowerCase().includes(q) ||
         String(s.set_code || '').toLowerCase().includes(q)
       )
-    : state.allSets;
+    : state.allSets
+  ).filter((s) => !folderNameSet.has(String(s.set_name || '').trim().toLowerCase()));
 
-  const optionsHtml = [
+  const parts = [
     `<option value="">🌐 Riconoscimento Globale (Tutte le carte)</option>`,
-    ...filtered.slice(0, 300).map((s) => {
-      const code = s.set_code ? `[${escapeHtml(s.set_code)}] ` : '';
-      const count = s.num_of_cards ? ` (${s.num_of_cards})` : '';
-      const selected = s.set_name === state.lockedSetName ? ' selected' : '';
-      return `<option value="${escapeHtml(s.set_name)}"${selected}>${code}${escapeHtml(s.set_name)}${count}</option>`;
-    }),
   ];
 
-  selectEl.innerHTML = optionsHtml.join('');
+  if (filteredFolders.length > 0) {
+    const folderOpts = filteredFolders
+      .map((f) => {
+        const code = f.setCode ? `[${escapeHtml(f.setCode)}] ` : '';
+        const selected = f.setName === state.lockedSetName ? ' selected' : '';
+        return `<option value="${escapeHtml(f.setName)}"${selected}>📁 ${code}${escapeHtml(f.setName)}</option>`;
+      })
+      .join('');
+    parts.push(`<optgroup label="📁 Le Cartelle di Alfredo">${folderOpts}</optgroup>`);
+  }
+
+  if (filteredSets.length > 0) {
+    const setOpts = filteredSets
+      .slice(0, 300)
+      .map((s) => {
+        const code = s.set_code ? `[${escapeHtml(s.set_code)}] ` : '';
+        const count = s.num_of_cards ? ` (${s.num_of_cards})` : '';
+        const selected = s.set_name === state.lockedSetName ? ' selected' : '';
+        return `<option value="${escapeHtml(s.set_name)}"${selected}>${code}${escapeHtml(s.set_name)}${count}</option>`;
+      })
+      .join('');
+    parts.push(`<optgroup label="🌐 Tutte le Espansioni">${setOpts}</optgroup>`);
+  }
+
+  selectEl.innerHTML = parts.join('');
 }
 
 function renderResultsDrawer() {
@@ -2173,10 +2221,26 @@ function renderResultsDrawer() {
   const activePrint = prints[state.selectedPrintIdx] || prints[0];
   const rarityInfo = getRarityInfo(activePrint?.set_rarity || 'Common');
   const ownedQty = store.getCardTotalQty(card.id);
+  const folderStatus = store.getCardFolderStatus?.(card);
   const priceEur = getCardPriceEur(card, activePrint);
   const imgUrl = getCardImageUrl(card.id, 'small', true);
   const fallbackImgUrl = getDirectCardImageUrl(card.id, 'small');
   const confClass = active.confidence >= 80 ? '' : 'medium';
+
+  const folderVerdictHtml = folderStatus?.inFolders?.length > 0
+    ? `
+      <div class="folder-verdict-bar" aria-label="Verdetto Cartelle di Alfredo">
+        ${folderStatus.inFolders
+          .map((f) => {
+            if (!f.isMissing) {
+              return `<button type="button" class="folder-pill-owned" data-pick-folder-set="${escapeHtml(f.setName)}" title="Seleziona stampa di ${escapeHtml(f.setName)}">🟢 GIÀ PRESENTE nella cartella ${escapeHtml(f.setName)} (${f.ownedQty}x)</button>`;
+            }
+            return `<button type="button" class="folder-pill-missing" data-pick-folder-set="${escapeHtml(f.setName)}" title="Seleziona stampa mancante di ${escapeHtml(f.setName)}">🟡 TI MANCA nella cartella ${escapeHtml(f.setName)}!</button>`;
+          })
+          .join('')}
+      </div>
+    `
+    : '';
 
   const printOptionsHtml = prints
     .map((p, idx) => {
@@ -2237,6 +2301,7 @@ function renderResultsDrawer() {
 
   host.innerHTML = `
     <div class="scanner-result-hero">
+      ${folderVerdictHtml}
       <div class="scanner-match-top">
         <img
           src="${escapeHtml(imgUrl)}"
@@ -2308,6 +2373,18 @@ function renderResultsDrawer() {
   };
   host.querySelector('#btn-scanner-card-details')?.addEventListener('click', openDetails);
   host.querySelector('#btn-match-thumb-details')?.addEventListener('click', openDetails);
+
+  host.querySelectorAll('[data-pick-folder-set]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetSet = String(btn.dataset.pickFolderSet || '').toLowerCase();
+      if (!targetSet) return;
+      const idx = prints.findIndex((p) => String(p.set_name || '').toLowerCase() === targetSet);
+      if (idx >= 0 && idx !== state.selectedPrintIdx) {
+        state.selectedPrintIdx = idx;
+        renderResultsDrawer();
+      }
+    });
+  });
 
   host.querySelectorAll('[data-pick-candidate]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2621,6 +2698,21 @@ export function initScannerView(containerEl) {
       renderResultsDrawer();
     }
   });
+
+  // Keep Alfredo's folders synced in both dropdown and active scan result verdict
+  vaultBus.on(VAULT_EVENTS.FOLDERS_UPDATED, () => {
+    populateSetDropdown(state.container?.querySelector('#scanner-set-filter')?.value || '');
+    if (state.candidates.length > 0) {
+      renderResultsDrawer();
+    }
+  });
+
+  const prof = store.getProfile?.();
+  if (prof) {
+    state.selectedLanguage = prof.defaultLanguage || state.selectedLanguage;
+    state.selectedCondition = prof.defaultCondition || state.selectedCondition;
+  }
+  populateSetDropdown('');
 
   // Preload sets list quietly when user opens Scanner tab
   vaultBus.on(VAULT_EVENTS.NAVIGATE, (detail = {}) => {

@@ -5,6 +5,7 @@
 
 import { api } from '../api.js';
 import { store } from '../store.js';
+import { cloudSync } from '../sync-cloud.js';
 import {
   VAULT_EVENTS,
   vaultBus,
@@ -49,6 +50,18 @@ const state = {
   },
   clearConfirmOpen: false,
   openingCardId: null,
+
+  // Cloud Sync UI state
+  cloud: {
+    authMode: 'signin', // 'signin' | 'signup'
+    email: '',
+    password: '',
+    busy: false,
+    error: '',
+    notice: '',
+    cfgUrl: '',
+    cfgAnonKey: '',
+  },
 };
 
 let unsubscribers = [];
@@ -522,6 +535,24 @@ function injectScopedStyles() {
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
+    }
+
+    .col-prefs-row {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .col-prefs-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
     }
 
     .col-radio-card {
@@ -1074,13 +1105,16 @@ function renderView(preserveScroll = false) {
         }
       </section>
 
-      <!-- 5. Backup & Export -->
+      <!-- 5. Account & Cloud Sync (iPhone <-> PC) -->
+      ${renderCloudSyncCardHtml()}
+
+      <!-- 6. Backup, Preferences & Export -->
       <section class="panel" style="padding:14px;">
         <div class="col-section-title">
-          <span>💾 Backup &amp; Esportazione Dati</span>
+          <span>💾 Backup, Preferenze &amp; Esportazione Dati</span>
         </div>
         <p style="margin:0;font-size:0.83rem;color:var(--text-secondary,#a2acc2);">
-          I tuoi dati sono salvati sul dispositivo e sincronizzati col server locale. Esporta periodicamente un backup JSON per tenerli al sicuro.
+          I tuoi dati sono sempre salvati al sicuro su questo dispositivo (IndexedDB). Esporta periodicamente un backup JSON o attiva il Sync Cloud qui sopra.
         </p>
 
         <input
@@ -1093,7 +1127,7 @@ function renderView(preserveScroll = false) {
         <div class="col-backup-actions">
           <div class="col-backup-card">
             <h4>⬇ Esporta Backup JSON</h4>
-            <p>Salva l'intera collezione con rarità, condizioni, lingue e note in un file ripristinabile.</p>
+            <p>Salva l'intera collezione e le Cartelle con rarità, condizioni, lingue e note in un file ripristinabile.</p>
             <button type="button" class="btn btn-primary btn-sm" data-action="export-json">
               Scarica JSON
             </button>
@@ -1116,18 +1150,37 @@ function renderView(preserveScroll = false) {
           </div>
         </div>
 
-        ${
-          entries.length > 0
-            ? `<div class="col-danger-zone">
-                 <span style="font-size:0.78rem;color:var(--text-muted,#7f8aa3);">
-                   Vuoi ripartire da zero? Esporta prima un backup JSON.
-                 </span>
-                 <button type="button" class="btn btn-danger btn-sm" data-action="open-clear-confirm">
-                   🗑 Svuota Collezione
-                 </button>
-               </div>`
-            : ''
-        }
+        <div class="col-prefs-row">
+          <div>
+            <strong style="font-size:0.88rem;color:var(--text-primary,#f5f7fb);">📁 Cartelle &amp; Preferenze di Alfredo</strong>
+            <p style="margin:2px 0 0;font-size:0.78rem;color:var(--text-secondary,#a2acc2);">
+              Modifica lingua predefinita, obiettivo collezione o aggiungi/rimuovi Cartelle senza perdere nessuna carta.
+            </p>
+          </div>
+          <div class="col-prefs-actions">
+            <button type="button" class="btn btn-outline btn-sm" data-action="open-onboarding-interview">
+              ✨ Modifica Preferenze / Riapri Intervista Alfredo
+            </button>
+          </div>
+        </div>
+
+        <div class="col-danger-zone">
+          <span style="font-size:0.78rem;color:var(--text-muted,#7f8aa3);">
+            Zona di pericolo: esporta sempre prima un backup JSON.
+          </span>
+          <div class="col-prefs-actions">
+            ${
+              entries.length > 0
+                ? `<button type="button" class="btn btn-outline btn-sm" data-action="open-clear-confirm">
+                     🗑 Svuota Solo Carte
+                   </button>`
+                : ''
+            }
+            <button type="button" class="btn btn-danger btn-sm" data-action="reset-vault-alfredo">
+              🗑️ Resetta tutto e riparti da zero
+            </button>
+          </div>
+        </div>
       </section>
 
       ${state.importModal.open ? renderImportModalHtml() : ''}
@@ -1140,6 +1193,215 @@ function renderView(preserveScroll = false) {
       window.scrollTo({ top: savedScrollY, behavior: 'instant' });
     });
   }
+}
+
+function renderCloudSyncCardHtml() {
+  const configured = cloudSync.isConfigured();
+  const signedIn = cloudSync.isSignedIn();
+  const user = cloudSync.getUser();
+  const cfgSummary = cloudSync.getConfigSummary();
+  const isSignUp = state.cloud.authMode === 'signup';
+  const busy = state.cloud.busy;
+
+  if (signedIn) {
+    return `
+      <section class="panel cloud-sync-card is-connected" style="padding:14px;">
+        <div class="cloud-sync-header">
+          <div>
+            <div class="col-section-title" style="margin-bottom:4px;">
+              <span>☁️ Account &amp; Sincronizzazione iPhone ↔ PC</span>
+            </div>
+            <div class="cloud-account-email">
+              Account collegato: <strong>${escapeHtml(user?.email || 'Utente')}</strong>
+            </div>
+          </div>
+          <span class="cloud-status-pill is-active">● Sync Cloud Attivo</span>
+        </div>
+
+        <p style="margin:0;font-size:0.82rem;color:var(--text-secondary,#a2acc2);">
+          Carte e Cartelle si sincronizzano automaticamente tra iPhone e PC ogni volta che aggiungi o modifichi una carta.
+        </p>
+
+        ${
+          state.cloud.error
+            ? `<div class="cloud-feedback is-error">${escapeHtml(state.cloud.error)}</div>`
+            : ''
+        }
+        ${
+          state.cloud.notice
+            ? `<div class="cloud-feedback is-notice">${escapeHtml(state.cloud.notice)}</div>`
+            : ''
+        }
+
+        <div class="cloud-connected-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-action="cloud-sync-now" ${busy ? 'disabled' : ''}>
+            ${busy ? '⏳ Sincronizzazione...' : '🔄 Sincronizza Ora'}
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="cloud-sign-out" ${busy ? 'disabled' : ''}>
+            Esci
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  if (configured) {
+    return `
+      <section class="panel cloud-sync-card" style="padding:14px;">
+        <div class="cloud-sync-header">
+          <div>
+            <div class="col-section-title" style="margin-bottom:4px;">
+              <span>☁️ Account &amp; Sincronizzazione iPhone ↔ PC</span>
+            </div>
+            <p style="margin:0;font-size:0.82rem;color:var(--text-secondary,#a2acc2);">
+              Accedi con la stessa email su iPhone e PC per avere sempre la tua collezione sincronizzata in tempo reale.
+            </p>
+          </div>
+          <span class="cloud-status-pill is-ready">● Cloud Pronto</span>
+        </div>
+
+        <div class="pill-group cloud-auth-tabs" role="tablist" aria-label="Modalità account">
+          <button type="button" class="pill ${!isSignUp ? 'active' : ''}" data-cloud-mode="signin">
+            Accedi
+          </button>
+          <button type="button" class="pill ${isSignUp ? 'active' : ''}" data-cloud-mode="signup">
+            Crea nuovo account
+          </button>
+        </div>
+
+        <form id="col-cloud-auth-form" class="cloud-auth-form">
+          <div class="cloud-auth-fields">
+            <label class="cloud-field">
+              <span>Email</span>
+              <input
+                type="email"
+                id="col-cloud-email"
+                class="input"
+                placeholder="alfredo@esempio.it"
+                value="${escapeHtml(state.cloud.email)}"
+                autocomplete="email"
+                required
+              />
+            </label>
+            <label class="cloud-field">
+              <span>Password</span>
+              <input
+                type="password"
+                id="col-cloud-password"
+                class="input"
+                placeholder="Minimo 6 caratteri"
+                value="${escapeHtml(state.cloud.password)}"
+                autocomplete="${isSignUp ? 'new-password' : 'current-password'}"
+                minlength="6"
+                required
+              />
+            </label>
+          </div>
+
+          <div class="cloud-reassure">
+            🛡️ Le carte già salvate su questo dispositivo verranno unite automaticamente al tuo account senza perdere nulla.
+          </div>
+
+          ${
+            state.cloud.error
+              ? `<div class="cloud-feedback is-error">${escapeHtml(state.cloud.error)}</div>`
+              : ''
+          }
+          ${
+            state.cloud.notice
+              ? `<div class="cloud-feedback is-notice">${escapeHtml(state.cloud.notice)}</div>`
+              : ''
+          }
+
+          <div class="cloud-auth-submit-row">
+            <button type="submit" class="btn btn-primary btn-sm" ${busy ? 'disabled' : ''}>
+              ${
+                busy
+                  ? '⏳ Connessione...'
+                  : isSignUp
+                  ? '✨ Crea Account e Sincronizza'
+                  : '☁️ Accedi e Sincronizza'
+              }
+            </button>
+          </div>
+        </form>
+
+        ${
+          cfgSummary.hasCustomConfig
+            ? `<details class="cloud-cfg-details">
+                 <summary>⚙️ Modifica configurazione Supabase salvata</summary>
+                 <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:0.78rem;color:var(--text-secondary);">
+                   <span>URL attivo: <code class="mono">${escapeHtml(cfgSummary.supabaseUrl)}</code></span>
+                   <button type="button" class="btn btn-ghost btn-sm" data-action="cloud-clear-cfg">Rimuovi config locale</button>
+                 </div>
+               </details>`
+            : ''
+        }
+      </section>
+    `;
+  }
+
+  return `
+    <section class="panel cloud-sync-card" style="padding:14px;">
+      <div class="cloud-sync-header">
+        <div>
+          <div class="col-section-title" style="margin-bottom:4px;">
+            <span>☁️ Account &amp; Sincronizzazione iPhone ↔ PC</span>
+          </div>
+          <p style="margin:0;font-size:0.82rem;color:var(--text-secondary,#a2acc2);">
+            Collega Supabase per sincronizzare automaticamente carte e cartelle tra iPhone e PC. Nel frattempo, tutti i tuoi dati restano salvati in sicurezza sul dispositivo e puoi trasferirli in ogni momento con <strong>Esporta / Importa JSON</strong> qui sotto.
+          </p>
+        </div>
+        <span class="cloud-status-pill is-pending">○ Sync Cloud pronto da attivare (Supabase)</span>
+      </div>
+
+      ${
+        state.cloud.error
+          ? `<div class="cloud-feedback is-error">${escapeHtml(state.cloud.error)}</div>`
+          : ''
+      }
+      ${
+        state.cloud.notice
+          ? `<div class="cloud-feedback is-notice">${escapeHtml(state.cloud.notice)}</div>`
+          : ''
+      }
+
+      <details class="cloud-cfg-details">
+        <summary>⚙️ Configura Supabase (URL + Anon Key)</summary>
+        <form id="col-cloud-cfg-form" class="cloud-auth-form" style="margin-top:10px;">
+          <div class="cloud-auth-fields">
+            <label class="cloud-field">
+              <span>Supabase Project URL</span>
+              <input
+                type="url"
+                id="col-cloud-cfg-url"
+                class="input"
+                placeholder="https://xxxxxxxxxxxx.supabase.co"
+                value="${escapeHtml(state.cloud.cfgUrl)}"
+                required
+              />
+            </label>
+            <label class="cloud-field">
+              <span>Supabase Anon Key (pubblica)</span>
+              <input
+                type="text"
+                id="col-cloud-cfg-key"
+                class="input"
+                placeholder="eyJhbGciOiJIUzI1NiIs..."
+                value="${escapeHtml(state.cloud.cfgAnonKey)}"
+                required
+              />
+            </label>
+          </div>
+          <div class="cloud-auth-submit-row">
+            <button type="submit" class="btn btn-primary btn-sm">
+              💾 Salva e Attiva Cloud Sync
+            </button>
+          </div>
+        </form>
+      </details>
+    </section>
+  `;
 }
 
 function renderEntryRowHtml(entry) {
@@ -1515,6 +1777,22 @@ function bindEvents(containerEl) {
   containerEl.addEventListener('input', (e) => {
     const target = e.target;
     if (!(target instanceof HTMLInputElement)) return;
+    if (target.id === 'col-cloud-email') {
+      state.cloud.email = target.value;
+      return;
+    }
+    if (target.id === 'col-cloud-password') {
+      state.cloud.password = target.value;
+      return;
+    }
+    if (target.id === 'col-cloud-cfg-url') {
+      state.cloud.cfgUrl = target.value;
+      return;
+    }
+    if (target.id === 'col-cloud-cfg-key') {
+      state.cloud.cfgAnonKey = target.value;
+      return;
+    }
     if (target.id === 'col-search-input') {
       state.query = target.value;
       state.displayLimit = PAGE_SIZE;
@@ -1560,6 +1838,68 @@ function bindEvents(containerEl) {
     }
   });
 
+  containerEl.addEventListener('submit', async (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement)) return;
+
+    if (form.id === 'col-cloud-auth-form') {
+      e.preventDefault();
+      if (state.cloud.busy) return;
+      const email = state.cloud.email.trim();
+      const password = state.cloud.password;
+      if (!email || !password) return;
+
+      state.cloud.busy = true;
+      state.cloud.error = '';
+      state.cloud.notice = '';
+      renderView(true);
+
+      try {
+        if (state.cloud.authMode === 'signup') {
+          const res = await cloudSync.signUp(email, password);
+          state.cloud.busy = false;
+          state.cloud.password = '';
+          if (res?.needsEmailConfirmation) {
+            state.cloud.notice = 'Account creato! Controlla la tua email per confermare l’indirizzo e poi accedi.';
+            state.cloud.authMode = 'signin';
+            showToast('Controlla la tua email per confermare l’account!', 'info', 4000);
+          } else {
+            state.cloud.notice = 'Account creato e collezione sincronizzata sul Cloud!';
+            showToast('Account attivo · Sync Cloud completato!', 'success', 3000);
+          }
+        } else {
+          await cloudSync.signIn(email, password);
+          state.cloud.busy = false;
+          state.cloud.password = '';
+          state.cloud.notice = 'Accesso effettuato! Le carte locali e cloud sono state unite.';
+          showToast('Sync Cloud attivo! Carte unite senza perdite.', 'success', 3000);
+        }
+      } catch (err) {
+        state.cloud.busy = false;
+        state.cloud.error = err?.message || 'Errore durante l’autenticazione Cloud.';
+        showToast(state.cloud.error, 'error', 3600);
+      }
+      renderView(true);
+      return;
+    }
+
+    if (form.id === 'col-cloud-cfg-form') {
+      e.preventDefault();
+      const url = state.cloud.cfgUrl.trim();
+      const key = state.cloud.cfgAnonKey.trim();
+      if (!url || !key) {
+        state.cloud.error = 'Inserisci sia l’URL Supabase sia la Anon Key.';
+        renderView(true);
+        return;
+      }
+      cloudSync.saveCustomConfig({ supabaseUrl: url, supabaseAnonKey: key });
+      state.cloud.error = '';
+      state.cloud.notice = 'Configurazione Supabase salvata! Ora puoi accedere o creare il tuo account.';
+      showToast('Supabase configurato! Accedi ora.', 'success', 2800);
+      renderView(true);
+    }
+  });
+
   containerEl.addEventListener('click', async (e) => {
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
@@ -1591,6 +1931,19 @@ function bindEvents(containerEl) {
     if (importModeBtn) {
       state.importModal.merge = importModeBtn.getAttribute('data-import-mode') !== 'replace';
       renderView(true);
+      return;
+    }
+
+    // 3b. Cloud Auth mode switcher (Accedi / Crea nuovo account)
+    const cloudModeBtn = target.closest('[data-cloud-mode]');
+    if (cloudModeBtn) {
+      const nextMode = cloudModeBtn.getAttribute('data-cloud-mode') === 'signup' ? 'signup' : 'signin';
+      if (state.cloud.authMode !== nextMode) {
+        state.cloud.authMode = nextMode;
+        state.cloud.error = '';
+        state.cloud.notice = '';
+        renderView(true);
+      }
       return;
     }
 
@@ -1738,6 +2091,73 @@ function bindEvents(containerEl) {
         }
         break;
 
+      case 'cloud-sync-now':
+        if (state.cloud.busy) break;
+        state.cloud.busy = true;
+        state.cloud.error = '';
+        state.cloud.notice = '';
+        renderView(true);
+        try {
+          await cloudSync.syncNow({ silent: false });
+          state.cloud.busy = false;
+          state.cloud.notice = `Sincronizzato alle ${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`;
+          showToast('Collezione sincronizzata con il Cloud!', 'success', 2400);
+        } catch (err) {
+          state.cloud.busy = false;
+          state.cloud.error = err?.message || 'Impossibile sincronizzare ora.';
+          showToast(state.cloud.error, 'error', 3400);
+        }
+        renderView(true);
+        break;
+
+      case 'cloud-sign-out':
+        state.cloud.busy = true;
+        state.cloud.error = '';
+        state.cloud.notice = '';
+        renderView(true);
+        try {
+          await cloudSync.signOut();
+          state.cloud.busy = false;
+          state.cloud.notice = 'Disconnesso. I tuoi dati locali restano intatti su questo dispositivo.';
+          showToast('Disconnesso dal Sync Cloud', 'info', 2400);
+        } catch (err) {
+          state.cloud.busy = false;
+          state.cloud.error = err?.message || 'Errore durante la disconnessione.';
+        }
+        renderView(true);
+        break;
+
+      case 'cloud-clear-cfg':
+        cloudSync.saveCustomConfig({ supabaseUrl: '', supabaseAnonKey: '' });
+        state.cloud.cfgUrl = '';
+        state.cloud.cfgAnonKey = '';
+        state.cloud.notice = 'Configurazione Supabase locale rimossa.';
+        showToast('Configurazione Supabase rimossa', 'info', 2200);
+        renderView(true);
+        break;
+
+      case 'open-onboarding-interview':
+        vaultBus.emit(VAULT_EVENTS.START_ONBOARDING, { mode: 'interview', startStep: 1 });
+        break;
+
+      case 'reset-vault-alfredo': {
+        const confirm1 = window.confirm(
+          '⚠️ ATTENZIONE: stai per cancellare TUTTE le carte e le Cartelle locali salvate su questo dispositivo per ripartire da zero.\n\nHai già scaricato un backup JSON? Vuoi proseguire?'
+        );
+        if (!confirm1) break;
+        const confirm2 = window.confirm(
+          'Conferma definitiva: confermi di voler azzerare tutte le carte e le Cartelle locali e riaprire la configurazione iniziale di Alfredo?'
+        );
+        if (!confirm2) break;
+        try {
+          await store.resetVaultForAlfredo();
+          showToast('Vault azzerato. Puoi ripartire da zero!', 'info', 2800);
+        } catch (err) {
+          showToast(err?.message || 'Errore durante il reset del Vault.', 'error');
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -1762,6 +2182,18 @@ export function initCollectionView(containerEl) {
 
   unsubscribers.push(
     vaultBus.on(VAULT_EVENTS.COLLECTION_UPDATED, () => {
+      renderView(true);
+    })
+  );
+
+  unsubscribers.push(
+    vaultBus.on(VAULT_EVENTS.FOLDERS_UPDATED, () => {
+      renderView(true);
+    })
+  );
+
+  unsubscribers.push(
+    vaultBus.on(VAULT_EVENTS.CLOUD_AUTH_CHANGED, () => {
       renderView(true);
     })
   );

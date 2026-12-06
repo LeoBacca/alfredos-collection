@@ -3,7 +3,7 @@
  * Works both at root (/) and on GitHub Pages subpaths (/<repo>/).
  */
 
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const SHELL_CACHE = `ygo-vault-shell-${CACHE_VERSION}`;
 const API_CACHE = `ygo-vault-api-${CACHE_VERSION}`;
 const IMG_CACHE = `ygo-vault-img-${CACHE_VERSION}`;
@@ -15,7 +15,9 @@ const SHELL_ASSETS = [
   './manifest.webmanifest',
   './css/styles.css',
   './js/contracts.js',
+  './js/cloud-config.js',
   './js/store.js',
+  './js/sync-cloud.js',
   './js/api.js',
   './js/app.js',
   './js/views/expansions-view.js',
@@ -23,6 +25,7 @@ const SHELL_ASSETS = [
   './js/views/search-view.js',
   './js/views/scanner-view.js',
   './js/components/card-modal.js',
+  './js/components/onboarding-modal.js',
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

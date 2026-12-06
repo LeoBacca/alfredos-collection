@@ -62,7 +62,7 @@
           <div class="vault-kpi vault-kpi-right">
             <span class="vault-kpi-label">Valore Stimato</span>
             <strong class="vault-kpi-value text-gold" id="sidebar-stat-value">0,00 €</strong>
-            <span class="vault-kpi-sub" id="sidebar-stat-sets">0 espansioni</span>
+            <span class="vault-kpi-sub" id="sidebar-stat-sets">0 cartelle</span>
           </div>
         </div>
         <div class="sync-pill" id="sidebar-sync-status" data-state="synced">
@@ -82,7 +82,7 @@
               <rect x="14" y="14" width="7" height="7" rx="1.5"/>
             </svg>
           </span>
-          <span class="nav-text">Espansioni</span>
+          <span class="nav-text">Cartelle</span>
         </button>
 
         <button type="button" class="nav-item" data-nav-tab="search">
@@ -161,7 +161,7 @@
 
     <!-- Main View Container -->
     <main class="app-main" id="app-main">
-      <section id="view-expansions" class="view-section active" data-view="expansions" aria-label="Espansioni"></section>
+      <section id="view-expansions" class="view-section active" data-view="expansions" aria-label="Cartelle"></section>
       <section id="view-search" class="view-section" data-view="search" aria-label="Ricerca Avanzata" hidden></section>
       <section id="view-scanner" class="view-section" data-view="scanner" aria-label="Scanner Fotocamera" hidden></section>
       <section id="view-collection" class="view-section" data-view="collection" aria-label="La Mia Collezione" hidden></section>
@@ -178,7 +178,7 @@
             <rect x="14" y="14" width="7" height="7" rx="1.5"/>
           </svg>
         </span>
-        <span class="tabbar-label">Espansioni</span>
+        <span class="tabbar-label">Cartelle</span>
       </button>
 
       <button type="button" class="tabbar-btn" data-nav-tab="search">
@@ -218,6 +218,9 @@
 
   <!-- Global Card Details Modal Mount -->
   <div id="card-modal-root"></div>
+
+  <!-- Global Onboarding Interview Modal Mount -->
+  <div id="onboarding-modal-root"></div>
 
   <!-- Global Toast Container -->
   <div id="toast-root" aria-live="polite" aria-atomic="false"></div>

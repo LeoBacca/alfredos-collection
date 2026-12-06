@@ -2204,3 +2204,284 @@ textarea.input {
 .scanner-ocr-trace strong {
   color: var(--text-secondary);
 }
+
+/* ==========================================================================
+   Alfredo's Set Folders, 2-Second Folder Check & Cloud Sync Shared Components
+   ========================================================================== */
+.folder-verdict-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(230, 184, 76, 0.12), rgba(16, 22, 36, 0.94));
+  border: 1px solid var(--border-gold);
+  box-shadow: var(--shadow-sm);
+}
+
+.folder-pill-owned,
+.folder-pill-missing,
+.folder-pill-neutral {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+button.folder-pill-owned,
+button.folder-pill-missing,
+button.folder-pill-neutral {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+button.folder-pill-owned:hover,
+button.folder-pill-missing:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.folder-pill-owned {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.56);
+  color: #6ee7b7;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.16);
+}
+
+.folder-pill-missing {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(230, 184, 76, 0.2));
+  border-color: rgba(251, 191, 36, 0.78);
+  color: #fde68a;
+  box-shadow: 0 2px 12px rgba(245, 158, 11, 0.22);
+}
+
+.folder-pill-neutral {
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.34);
+  color: var(--text-secondary);
+}
+
+/* 2-Second Quick-Check Panel */
+.quick-check-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 16px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(155deg, rgba(230, 184, 76, 0.12), rgba(16, 22, 36, 0.96) 55%);
+  border: 1px solid var(--border-gold);
+  box-shadow: var(--glow-gold), var(--shadow-sm);
+}
+
+.quick-check-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(11, 15, 25, 0.84);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.quick-check-row:hover {
+  border-color: var(--border-gold);
+  background: rgba(18, 24, 38, 0.94);
+}
+
+/* Premium Binder Folder Card */
+.folder-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 15px 14px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(155deg, rgba(24, 31, 48, 0.96), rgba(14, 19, 31, 0.98));
+  border: 1px solid var(--border-gold);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  transition: transform 0.16s var(--ease-out), border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.folder-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 68px;
+  height: 4px;
+  border-radius: 0 0 6px 0;
+  background: linear-gradient(90deg, var(--gold-bright), var(--gold));
+}
+
+.folder-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold-bright);
+  box-shadow: var(--glow-gold), var(--shadow-md);
+}
+
+/* Cloud Sync Account Card & Auth Form */
+.cloud-sync-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--border-gold);
+  background: linear-gradient(155deg, rgba(230, 184, 76, 0.08), rgba(15, 20, 33, 0.97) 58%);
+}
+
+.cloud-sync-card.is-connected {
+  border-color: var(--border-emerald);
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.11), rgba(15, 20, 33, 0.97) 58%);
+}
+
+.cloud-sync-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cloud-account-email {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.cloud-account-email strong {
+  color: var(--text-primary);
+}
+
+.cloud-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+}
+
+.cloud-status-pill.is-active {
+  background: var(--emerald-dim);
+  border-color: var(--border-emerald);
+  color: var(--emerald-bright);
+}
+
+.cloud-status-pill.is-ready {
+  background: var(--gold-dim);
+  border-color: var(--border-gold);
+  color: var(--gold-bright);
+}
+
+.cloud-status-pill.is-pending {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: var(--text-secondary);
+}
+
+.cloud-auth-tabs {
+  align-self: flex-start;
+}
+
+.cloud-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cloud-auth-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .cloud-auth-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cloud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cloud-field > span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.cloud-reassure {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  color: #a7f3d0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.cloud-feedback {
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.cloud-feedback.is-error {
+  background: var(--danger-dim);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.cloud-feedback.is-notice {
+  background: var(--info-dim);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+
+.cloud-connected-actions,
+.cloud-auth-submit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cloud-cfg-details {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(9, 11, 16, 0.55);
+  border: 1px solid var(--border-subtle);
+}
+
+.cloud-cfg-details summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+  user-select: none;
+}

@@ -12,7 +12,9 @@ import {
   escapeHtml,
 } from './contracts.js';
 import { store } from './store.js';
+import { cloudSync } from './sync-cloud.js';
 import { initCardModal } from './components/card-modal.js';
+import { initOnboardingModal, openOnboardingModal } from './components/onboarding-modal.js';
 import { initExpansionsView, openExpansionByName } from './views/expansions-view.js';
 import { initSearchView, runExternalSearch } from './views/search-view.js';
 import { initScannerView, pauseScanner } from './views/scanner-view.js';
@@ -97,6 +99,7 @@ function updateGlobalPortfolioStats() {
   const totalCopies = Number(stats?.totalCopies || 0);
   const uniqueCards = Number(stats?.uniqueCards || 0);
   const totalSetsStarted = Number(stats?.totalSetsStarted || 0);
+  const foldersCount = Math.max(totalSetsStarted, (store.getFolders?.() || []).length);
   const estimatedValueEur = Number(stats?.estimatedValueEur || 0);
   const formattedVal = formatEur(estimatedValueEur);
   const formattedCopies = totalCopies.toLocaleString('it-IT');
@@ -116,7 +119,7 @@ function updateGlobalPortfolioStats() {
   }
   if (elSidebarValue) elSidebarValue.textContent = formattedVal;
   if (elSidebarSets) {
-    elSidebarSets.textContent = `${totalSetsStarted} ${totalSetsStarted === 1 ? 'espansione' : 'espansioni'}`;
+    elSidebarSets.textContent = `${foldersCount} ${foldersCount === 1 ? 'cartella' : 'cartelle'}`;
   }
 
   if (elMobileCards) elMobileCards.textContent = formattedCopies;
@@ -322,6 +325,23 @@ async function bootstrap() {
   setupNavigation();
 
   vaultBus.on(VAULT_EVENTS.COLLECTION_UPDATED, updateGlobalPortfolioStats);
+  vaultBus.on(VAULT_EVENTS.FOLDERS_UPDATED, updateGlobalPortfolioStats);
+  vaultBus.on(VAULT_EVENTS.CLOUD_AUTH_CHANGED, (detail = {}) => {
+    updateGlobalPortfolioStats();
+    if (detail?.signedIn) {
+      applySyncStatus({
+        status: navigator.onLine ? 'synced' : 'offline',
+        message: navigator.onLine
+          ? `Cloud Sync · ${detail.user?.email || 'Attivo'}`
+          : 'Offline (Locale)',
+      });
+    } else {
+      applySyncStatus({
+        status: navigator.onLine ? 'synced' : 'offline',
+        message: navigator.onLine ? 'Salvato su dispositivo' : 'Offline (Locale)',
+      });
+    }
+  });
   vaultBus.on(VAULT_EVENTS.SYNC_STATUS, applySyncStatus);
 
   applySyncStatus({ status: navigator.onLine ? 'syncing' : 'offline', message: 'Avvio Vault...' });
@@ -335,9 +355,16 @@ async function bootstrap() {
     showToast('Errore nel caricamento collezione locale', 'error', 4000);
   }
 
-  // Mount global card modal & all 4 views safely
+  try {
+    cloudSync.init();
+  } catch (err) {
+    console.warn('[CloudSync] init warning:', err);
+  }
+
+  // Mount global modals & all 4 views safely
   const mountSteps = [
     ['card-modal', () => initCardModal(document.getElementById('card-modal-root'))],
+    ['onboarding-modal', () => initOnboardingModal(document.getElementById('onboarding-modal-root'))],
     ['expansions', () => initExpansionsView(document.getElementById('view-expansions'))],
     ['search', () => initSearchView(document.getElementById('view-search'))],
     ['scanner', () => initScannerView(document.getElementById('view-scanner'))],
@@ -358,6 +385,15 @@ async function bootstrap() {
   // Activate initial route from URL hash (defaults to expansions)
   const initialTab = parseTabFromHash();
   switchTab(initialTab, {}, { updateHash: true, triggerParams: false });
+
+  // Open Alfredo's setup interview on first launch WITHOUT ever wiping existing local cards
+  if (!store.isOnboardingDone()) {
+    try {
+      openOnboardingModal({ mode: 'interview', startStep: 1 });
+    } catch (err) {
+      console.error('[App] Failed to open onboarding modal:', err);
+    }
+  }
 }
 
 bootstrap();

@@ -658,6 +658,24 @@ function injectStylesOnce() {
       color: var(--text-secondary, #c4cbe0);
       margin-top: 2px;
     }
+    .sv-tile-folders {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 3px;
+    }
+    .sv-tile-folders[hidden] {
+      display: none;
+    }
+    .sv-folder-chip {
+      font-size: 10px !important;
+      padding: 2px 6px !important;
+      line-height: 1.25;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .sv-stat-dot {
       width: 7px;
       height: 7px;
@@ -879,7 +897,36 @@ function findMatchingSetEntry(card) {
     if (byRarity) return byRarity;
   }
 
+  // 3. Prefer a printing from Alfredo's active Set Folders (missing folder first)
+  const folderStatus = store.getCardFolderStatus?.(card);
+  if (folderStatus?.inFolders?.length > 0) {
+    const missingFolder = folderStatus.inFolders.find((f) => f.isMissing);
+    if (missingFolder?.primaryPrint) return missingFolder.primaryPrint;
+    if (folderStatus.inFolders[0]?.primaryPrint) return folderStatus.inFolders[0].primaryPrint;
+  }
+
   return card?.setEntry || sets[0] || null;
+}
+
+function renderTileFolderPillsHtml(card) {
+  const status = store.getCardFolderStatus?.(card);
+  if (!status || !Array.isArray(status.inFolders) || status.inFolders.length === 0) return '';
+
+  const shown = status.inFolders.slice(0, 2);
+  const extra = status.inFolders.length - shown.length;
+  const chips = shown
+    .map((f) => {
+      const codeLabel = f.setCode || (f.cardSetCode ? f.cardSetCode.split('-')[0] : '') || f.setName.slice(0, 10);
+      if (!f.isMissing) {
+        return `<span class="folder-pill-owned sv-folder-chip" title="${escapeHtml(f.setName)} — Già presente (${f.ownedQty}x)">🟢 ${escapeHtml(codeLabel)} (${f.ownedQty}x)</span>`;
+      }
+      return `<span class="folder-pill-missing sv-folder-chip" title="${escapeHtml(f.setName)} — Ti manca in questa cartella">🟡 Manca: ${escapeHtml(codeLabel)}</span>`;
+    })
+    .join('');
+  const extraHtml = extra > 0
+    ? `<span class="folder-pill-neutral sv-folder-chip" title="Presente in altre ${extra} cartelle">+${extra}</span>`
+    : '';
+  return `${chips}${extraHtml}`;
 }
 
 function applyClientFiltersToLookup(cards, f) {
@@ -1485,6 +1532,7 @@ function renderCardTileHtml(card) {
   const imgUrl = getCardImageUrl(id, 'small');
   const fallbackUrl = getDirectCardImageUrl(id, 'small');
   const statsHtml = formatCardQuickStats(card);
+  const folderPillsHtml = renderTileFolderPillsHtml(card);
 
   let matchBadgeHtml = '';
   if (matchedSet && (state.detectedCodeInfo?.type === 'setcode' || state.filters.setName || state.filters.rarity)) {
@@ -1510,6 +1558,7 @@ function renderCardTileHtml(card) {
         <div class="sv-tile-name">${escapeHtml(nameIt)}</div>
         ${nameEn ? `<div class="sv-tile-en">${escapeHtml(nameEn)}</div>` : ''}
         <div class="sv-tile-stats">${statsHtml}</div>
+        <div class="sv-tile-folders" data-folder-bar="${escapeHtml(id)}"${folderPillsHtml ? '' : ' hidden'}>${folderPillsHtml}</div>
         <div class="sv-tile-footer">
           <span class="sv-tile-price">${priceEur > 0 ? escapeHtml(formatEur(priceEur)) : '—'}</span>
           <div class="qty-stepper" data-stepper="${escapeHtml(id)}">
@@ -1680,6 +1729,14 @@ function refreshVisibleOwnedBadges() {
 
     const decBtn = tile.querySelector('button[data-action="dec"]');
     if (decBtn) decBtn.disabled = qty <= 0;
+
+    const folderBar = tile.querySelector('[data-folder-bar]');
+    if (folderBar) {
+      const card = cardMap.get(String(id));
+      const html = card ? renderTileFolderPillsHtml(card) : '';
+      folderBar.innerHTML = html;
+      folderBar.hidden = !html;
+    }
   }
 }
 
@@ -1873,9 +1930,6 @@ async function handleQuickQuantityChange(cardId, delta) {
         card,
         setEntry: preferredSet,
         quantityDelta: 1,
-        condition: 'NM',
-        edition: '1st',
-        language: 'IT',
       });
       showToast(`+1 ${getCardDisplayName(card)}`, 'success', 1800);
     } else {
@@ -2183,6 +2237,12 @@ export function initSearchView(containerEl) {
 
   busUnsubs.push(
     vaultBus.on(VAULT_EVENTS.COLLECTION_UPDATED, () => {
+      refreshVisibleOwnedBadges();
+    })
+  );
+
+  busUnsubs.push(
+    vaultBus.on(VAULT_EVENTS.FOLDERS_UPDATED, () => {
       refreshVisibleOwnedBadges();
     })
   );
