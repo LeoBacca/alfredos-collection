@@ -23,6 +23,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Inject Supabase Cloud Config
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = {
+              supabaseUrl: (process.env.SUPABASE_URL || "").trim(),
+              supabaseAnonKey: (process.env.SUPABASE_ANON_KEY || "").trim(),
+            };
+            fs.writeFileSync(
+              "./public/js/cloud-config.js",
+              "export const CLOUD_CONFIG = " + JSON.stringify(cfg, null, 2) + ";\n",
+              "utf8"
+            );
+          '
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

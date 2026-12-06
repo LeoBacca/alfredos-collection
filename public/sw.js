@@ -3,7 +3,7 @@
  * Works both at root (/) and on GitHub Pages subpaths (/<repo>/).
  */
 
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const SHELL_CACHE = `ygo-vault-shell-${CACHE_VERSION}`;
 const API_CACHE = `ygo-vault-api-${CACHE_VERSION}`;
 const IMG_CACHE = `ygo-vault-img-${CACHE_VERSION}`;
